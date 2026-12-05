@@ -340,13 +340,13 @@ export class DistributionQueue {
     )
   }
 
-  private finishAiJob(brand: string, id: string, result: WebVideoPublishResult): DistributionJob {
+  private finishVideoJob(brand: string, id: string, result: WebVideoPublishResult): DistributionJob {
     return jobView(this.store.updateJob(brand, id, previous => {
       if (previous.state === 'submitted') return previous
       let url: string | undefined
       if (result.state === 'submitted' && result.url) {
         try { url = receiptUrl(result.url, previous.platform) } catch { /* Ignore an unrecognized external link. */ }
-        if (!url && !result.workId) result = {state:'unknown',message:'AiToEarn 返回的作品链接无法核对。'}
+        if (!url && !result.workId) result = {state:'unknown',message:'平台返回的作品链接无法核对。'}
       }
       return { ...previous,state:result.state,message:result.message,ownerPid:undefined,updatedAt:now(),
         receipt:result.state === 'submitted' ? {source:'platform', message:result.message,workId:result.workId,url,recordedAt:now()} : undefined }
@@ -357,7 +357,7 @@ export class DistributionQueue {
     const job=this.store.job(brand,id)
     if (job.state !== 'unknown' || !job.aiFlow) return jobView(job)
     const result=await resolve(job.aiFlow)
-    return result ? this.finishAiJob(brand,id,result) : this.job(brand,id)
+    return result ? this.finishVideoJob(brand,id,result) : this.job(brand,id)
   }
 
   async publishWebVideo(
@@ -389,7 +389,7 @@ export class DistributionQueue {
           ...previous,
           state: 'submitting',
           browserPublish: true,
-          message: '正在检查 AiToEarn 发布账号。',
+          message: '正在检查 social-auto-upload 的本机发布账号。',
           aiFlow: undefined,
           receipt: undefined,
           ownerPid: process.pid,
@@ -397,11 +397,10 @@ export class DistributionQueue {
         }
       })
       if (!claimed) return jobView(started)
-      const update = (message: string, tracking?: AiFlowRef): void => {
+      const update = (message: string): void => {
         const next = this.store.updateJob(brand, id, (previous) => ({
           ...previous,
           message,
-          ...(tracking ? { aiFlow: { ...tracking } } : {}),
           updatedAt: now()
         }))
         notify(jobView(next))
@@ -411,7 +410,7 @@ export class DistributionQueue {
         state: 'unknown' as const,
         message: '网页发布意外中断。请先到作品列表核对。'
       }))
-      const finished = this.finishAiJob(brand,id,result)
+      const finished = this.finishVideoJob(brand,id,result)
       notify(finished)
       return finished
     } finally {

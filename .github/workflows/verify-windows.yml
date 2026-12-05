@@ -284,6 +284,22 @@ jobs:
             throw 'The application started before the explicit launch check.'
           }
           Write-Host "Installed product is $brand $env:EARTH_VERSION."
+          if ([version]$env:EARTH_VERSION -ge [version]'1.11.0') {
+            $resources = Join-Path (Split-Path -Parent $exe) 'resources'
+            $python = Join-Path $resources 'social-runtime/python/python.exe'
+            $worker = Join-Path $resources 'social-publisher/runner.py'
+            $biliup = Join-Path $resources 'social-runtime/biliup.exe'
+            & $python -I -B -c "from playwright.async_api import async_playwright; import asyncio; p=async_playwright(); l=asyncio.new_event_loop(); w=l.run_until_complete(p.start()); l.run_until_complete(w.stop()); l.close()"
+            if ($LASTEXITCODE) { throw 'The bundled browser automation runtime did not start.' }
+            & $biliup --version
+            if ($LASTEXITCODE) { throw 'The bundled Bilibili uploader did not start.' }
+            $probe = @{operation='check';platform='douyin';browser='';profile=(Join-Path $env:RUNNER_TEMP ('empty-profile-'+[guid]::NewGuid()))} | ConvertTo-Json -Compress
+            $result = ($probe | & $python -I -B -u $worker) | ConvertFrom-Json
+            if ($LASTEXITCODE -or $result.type -cne 'result' -or $result.state -cne 'failed' -or $result.message -notlike '*登录*') {
+              throw 'The packaged publisher did not report the expected unconnected account.'
+            }
+            Write-Host 'Bundled Python, Playwright driver, biliup and local worker passed.'
+          }
 
           Assert-LinkLaunch $desktop 'desktop' $exe $db $startupLog
           Assert-LinkLaunch $start 'start-menu' $exe $db $startupLog

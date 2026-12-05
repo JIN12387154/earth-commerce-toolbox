@@ -56,13 +56,8 @@ function studioForBrand(brandId: string): DouyinStudioAPI {
 }
 
 const creatorAccountsAPI: CreatorAccountsAPI = {
-  aiSetup: id => ipcRenderer.invoke('creatorAccounts:aiSetup', id),
-  aiOpen: input => ipcRenderer.invoke('creatorAccounts:aiOpen', input),
-  aiKey: input => ipcRenderer.invoke('creatorAccounts:aiKey', input),
-  aiAccounts: id => ipcRenderer.invoke('creatorAccounts:aiAccounts', id),
-  aiSelect: input => ipcRenderer.invoke('creatorAccounts:aiSelect', input),
-  aiCategories: id => ipcRenderer.invoke('creatorAccounts:aiCategories', id),
-  aiLogin: input => ipcRenderer.invoke('creatorAccounts:aiLogin', input),
+  socialLogin:input=>ipcRenderer.invoke('creatorAccounts:socialLogin',input),
+  socialReview:input=>ipcRenderer.invoke('creatorAccounts:socialReview',input),
   list: () => ipcRenderer.invoke('creatorAccounts:list'),
   create: (input) => ipcRenderer.invoke('creatorAccounts:create', input),
   update: (input) => ipcRenderer.invoke('creatorAccounts:update', input),

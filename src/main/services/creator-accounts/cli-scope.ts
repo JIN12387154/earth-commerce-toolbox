@@ -25,7 +25,7 @@ export const creatorOperationsSignal = duringShutdown.signal
 let vault: DouyinCliVault | undefined
 let supportedBinary: string | undefined
 
-async function protectWorkspace(path: string): Promise<void> {
+export async function protectWorkspace(path: string): Promise<void> {
   const systemRoot = process.env.SystemRoot
   if (!systemRoot || !isAbsolute(systemRoot)) throw new Error('无法定位 Windows 安全工具。')
   const system = join(systemRoot, 'System32')
@@ -44,7 +44,7 @@ async function protectWorkspace(path: string): Promise<void> {
       options
     )
   } catch {
-    throw new Error('无法设置当前 Windows 用户专用的抖音授权目录。')
+    throw new Error('无法设置当前 Windows 用户专用的授权目录。')
   }
 }
 

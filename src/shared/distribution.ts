@@ -106,8 +106,6 @@ export interface DistributionHandoff {
 }
 
 export interface WebVideoCreatorStatus {
-  maxVideoBytes?: number
-  coverRequired?: boolean
   ready: boolean
   verifiedAccountId?: string
   message: string

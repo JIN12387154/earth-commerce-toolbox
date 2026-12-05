@@ -11,8 +11,7 @@ import { planCover } from '../services/distribution/cover-studio'
 import { mediaExtensions } from '../services/distribution/media'
 import { DistributionQueue } from '../services/distribution/queue'
 import { DistributionStore } from '../services/distribution/store'
-import { isCloudPlatform } from '../../shared/aitoearn'
-import { pollCloudReceipt } from '../services/aitoearn'
+import { pollCloudReceipt } from '../services/distribution/legacy-receipts'
 import { checkWebVideoCreator, publishWebVideo } from '../services/distribution/web-publish'
 import { ffmpegPath, ffprobePath } from '../utils/ffmpeg-path'
 import { withDouyinStudio } from './douyin-studio'
@@ -116,7 +115,7 @@ export function registerDistributionIpc(mainWindow: () => BrowserWindow | null):
   )
   handle('refreshAiReceipt', (queue,_window,brand,input) => {
     const id=asId(input.jobId), { platform }=queue.job(brand.id,id)
-    if (!isCloudPlatform(platform)) throw new Error('此任务没有 AiToEarn 开放平台流水。')
+    if (platform!=='kuaishou' && platform!=='bilibili') throw new Error('此任务没有 AiToEarn 开放平台流水。')
     return queue.refreshAiReceipt(brand.id,id,ref => pollCloudReceipt(brand.id,platform,ref))
   })
   handle('checkWebVideoCreator', (_queue, _window, brand, input) => {

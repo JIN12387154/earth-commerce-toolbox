@@ -1,4 +1,4 @@
-import type { AiAccount, AiCategory, AiSetup, CloudPlatform } from './aitoearn'
+import type { WebVideoCreatorStatus } from './distribution'
 
 export const CREATOR_ACCOUNT_PLATFORMS = [
   'douyin',
@@ -31,13 +31,8 @@ export interface CreatorPageInput {
 }
 
 export interface CreatorAccountsAPI {
-  aiSetup(brandId: string): Promise<AiSetup>
-  aiOpen(input: { brandId: string; destination: 'connect' | 'extension' | 'keys' | 'center' }): Promise<void>
-  aiKey(input: { brandId: string; key: string }): Promise<AiSetup>
-  aiAccounts(brandId: string): Promise<AiAccount[]>
-  aiSelect(input: {brandId: string; platform: CloudPlatform; accountId: string}): Promise<AiSetup>
-  aiCategories(brandId: string): Promise<AiCategory[]>
-  aiLogin(input: {brandId: string; platform: PlatformId}): Promise<void>
+  socialLogin(input:{brandId:string;platform:PlatformId}):Promise<WebVideoCreatorStatus>
+  socialReview(input:{brandId:string;platform:PlatformId}):Promise<void>
   list(): Promise<CreatorState>
   create(input: { name: string; style: string }): Promise<CreatorState>
   update(input: { brandId: string; name: string; style: string }): Promise<CreatorState>

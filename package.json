@@ -1,6 +1,6 @@
 {
   "name": "earth-commerce-toolbox",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "description": "本机创作者监测、内容分析与抖音运营工具箱",
   "license": "GPL-3.0",
   "main": "./out/main/index.js",
@@ -18,7 +18,7 @@
     "build": "npm run typecheck && electron-vite build",
     "postinstall": "node scripts/patch-polydl-download-timeout.mjs && electron-builder install-app-deps",
     "build:unpack": "npm run ffmpeg:fetch && npm run build && electron-builder --dir",
-    "build:win": "node scripts/download-ffmpeg.mjs --platform windows --arch amd64 && npm run build && electron-builder --win",
+    "build:win": "python scripts/windows/prepare-social-runtime.py && node scripts/download-ffmpeg.mjs --platform windows --arch amd64 && npm run build && electron-builder --win",
     "build:mac": "npm run ffmpeg:fetch && electron-vite build && electron-builder --mac",
     "build:linux": "node scripts/download-ffmpeg.mjs --platform linux && electron-vite build && electron-builder --linux",
     "panel": "node panel/scripts/start.mjs",

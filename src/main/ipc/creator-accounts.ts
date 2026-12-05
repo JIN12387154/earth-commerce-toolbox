@@ -1,14 +1,9 @@
 import { ipcMain, type BrowserWindow } from 'electron'
+import { socialAccount, socialReview } from '../services/social-publisher'
 import {
-  aiSetup,
-  cloudAccount,
-  cloudFor,
-  openAi,
-  openAiAccount,
-  selectAccount
-} from '../services/aitoearn'
-import { saveKey } from '../services/aitoearn/vault'
-import { isCloudPlatform } from '../../shared/aitoearn'
+  creatorOperationsSignal,
+  trackCreatorOperation
+} from '../services/creator-accounts/cli-scope'
 import { isCreatorPlatform, type CreatorAccountsAPI } from '../../shared/creator-accounts'
 import { getCreatorAccounts } from '../services/creator-accounts'
 import { accountInput } from '../services/creator-accounts/store'
@@ -29,35 +24,19 @@ export function registerCreatorAccountsIpc(mainWindow: () => BrowserWindow | nul
       return operation(input)
     })
   }
-  const activeId = (input: unknown): string => getCreatorAccounts().requireActive(input).id
-  handle('aiSetup', (id) => aiSetup(activeId(id)))
-  handle('aiOpen', (input) => {
-    const { brandId, destination } = accountInput(input)
-    return openAi(activeId(brandId), String(destination))
-  })
-  handle('aiKey', (input) => {
-    const { brandId, key } = accountInput(input),
-      id = activeId(brandId)
-    saveKey(id, key)
-    return aiSetup(id)
-  })
-  handle('aiAccounts', (id) => cloudFor(activeId(id)).cloud.accounts(AbortSignal.timeout(30_000)))
-  handle('aiSelect', async (input) => {
-    const { brandId, platform, accountId } = accountInput(input),
-      id = activeId(brandId)
-    if (!isCreatorPlatform(platform) || !isCloudPlatform(platform) || typeof accountId !== 'string')
-      throw new Error('账号选择无效。')
-    await selectAccount(id, platform, accountId)
-    return aiSetup(activeId(id))
-  })
-  handle('aiCategories', (id) => {
-    const { cloud, account } = cloudAccount(activeId(id), 'bilibili')
-    return cloud.categories(account.id, AbortSignal.timeout(30_000))
-  })
-  handle('aiLogin', (input) => {
+  handle('socialLogin', (input) => {
     const { brandId, platform } = accountInput(input)
-    if (!isCreatorPlatform(platform)) throw new Error('发布平台无效。')
-    return openAiAccount(activeId(brandId), platform)
+    if (!isCreatorPlatform(platform)) throw new Error('无效的投稿平台。')
+    const brand = getCreatorAccounts().requireActive(brandId)
+    return trackCreatorOperation(() =>
+      socialAccount(brand, platform, 'login', creatorOperationsSignal)
+    )
+  })
+  handle('socialReview', (input) => {
+    const { brandId, platform } = accountInput(input)
+    if (!isCreatorPlatform(platform)) throw new Error('无效的投稿平台。')
+    const brand = getCreatorAccounts().requireActive(brandId)
+    return trackCreatorOperation(() => socialReview(brand.id, platform, creatorOperationsSignal))
   })
   handle('list', () => getCreatorAccounts().list())
   handle('create', (input) => getCreatorAccounts().create(input))

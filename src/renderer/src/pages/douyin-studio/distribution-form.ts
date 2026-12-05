@@ -1,4 +1,4 @@
-import {isCloudPlatform,uploadLimitMessage} from '../../../../shared/aitoearn'
+import { bilibiliPartitionId } from '../../../../shared/bilibili-partitions'
 import {
   distributionPlatforms,
   type DistributionImagePreset,
@@ -92,9 +92,7 @@ export function updateTarget(
 export function validateTarget(
   draft: DistributionDraftInput,
   platform: DistributionPlatform,
-  media: DistributionMedia[],
-  maxVideoBytes?: number,
-  coverRequired=false
+  media: DistributionMedia[]
 ): string {
   const target = targetFor(draft, platform)
   if (!(target.title ?? draft.title).trim()) return '请填写标题'
@@ -106,14 +104,12 @@ export function validateTarget(
   if (draft.kind === 'video' && ids.length !== 1) return '视频投稿需要一条成片'
   const coverId = target.coverId === undefined ? draft.coverId : target.coverId
   if (draft.kind === 'video') {
-    if ((coverRequired || platform === 'weixin' || platform === 'xiaohongshu') && !coverId) return '请为这个平台选择一张投稿封面'
-    if (platform === 'douyin' && ([...(target.title ?? draft.title)].length > 30 || [...(target.body ?? draft.body)].length > 1000)) return '抖音标题限 30 字，正文限 1000 字'
-    if (isCloudPlatform(platform)) {
-      const bytes = media.find(item=>item.id===ids[0])?.bytes ?? 0
-      if (maxVideoBytes && bytes > maxVideoBytes) return uploadLimitMessage(bytes,maxVideoBytes)
-      if (platform === 'bilibili' && target.bilibiliCopyright === 2 && !target.bilibiliSource?.trim()) return '请在 B 站设置填写转载来源'
-      if (platform === 'bilibili' && !target.bilibiliCategory) return '请在 B 站「设置」选择投稿分区'
-    }
+    const titleLength=[...(target.title ?? draft.title)].length
+    if (platform==='douyin' && (titleLength>30 || [...(target.body ?? draft.body)].length>1000)) return '抖音标题限 30 字，正文限 1000 字'
+    if (platform==='xiaohongshu' && titleLength>20) return '请在小红书设置填写 20 字以内的标题'
+    if (platform==='weixin' && (titleLength<6 || titleLength>16)) return '请在视频号设置填写 6 至 16 字的短标题'
+    if (platform==='bilibili' && !bilibiliPartitionId(target.bilibiliCategory)) return '请在 B 站设置填写数字投稿分区'
+    if (platform==='bilibili' && target.bilibiliCopyright===2 && !target.bilibiliSource?.trim()) return '请在 B 站设置填写转载来源'
   }
   if (coverId && !media.some((item) => item.id === coverId && item.kind === 'image' && item.available))
     return '请重新选择封面'

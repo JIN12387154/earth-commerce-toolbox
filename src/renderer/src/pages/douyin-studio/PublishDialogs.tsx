@@ -1,6 +1,4 @@
-import { useEffect, useState } from 'react'
-import type { AiCategory } from '@shared/aitoearn'
-import { errorText } from './studio-state'
+import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -10,6 +8,7 @@ import {
   DialogHeader,
   DialogTitle
 } from '@/components/ui/dialog'
+import { bilibiliPartitionId, bilibiliPartitions } from '@shared/bilibili-partitions'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import type {
@@ -45,17 +44,6 @@ export function PlatformDraftDialog({
   locate(id: string): void
 }): React.JSX.Element {
   const [target, setTarget] = useState(value)
-  const [categories,setCategories]=useState<AiCategory[]>([])
-  const [categoryMessage,setCategoryMessage]=useState('')
-  useEffect(()=>{
-    if(value.platform!=='bilibili'||draft.kind!=='video')return
-    let active=true
-    setCategoryMessage('正在读取这个账号的分区…')
-    void window.api.creatorAccounts.aiCategories(brandId).then(items=>{
-      if(active){setCategories(items);setCategoryMessage(items.length?'':'当前账号没有可选分区。')}
-    }).catch(e=>{if(active)setCategoryMessage(errorText(e))})
-    return ()=>{active=false}
-  },[brandId,value.platform,draft.kind])
   const visibleCoverId = target.coverId === undefined ? draft.coverId : target.coverId
   const assets = (target.mediaIds ?? draft.mediaIds).flatMap(
     (id) => media.find((item) => item.id === id) ?? []
@@ -230,12 +218,13 @@ export function PlatformDraftDialog({
               </select>
               {target.bilibiliCopyright===2 && <Input value={target.bilibiliSource||''} aria-label="转载来源" placeholder="填写原作品来源" maxLength={500} onChange={e=>setTarget({...target,bilibiliSource:e.target.value})}/>}
               <strong>B站分区</strong>
-              <select className="dys-select" value={target.bilibiliCategory ?? ''} disabled={busy || !categories.length} onChange={event=>setTarget({...target,bilibiliCategory:event.target.value||undefined})}>
-                <option value="">选择该账号的投稿分区</option>
-                {target.bilibiliCategory && !categories.some(c=>c.id===target.bilibiliCategory) && <option value={target.bilibiliCategory}>{target.bilibiliCategory}（原稿分区）</option>}
-                {categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-              {categoryMessage && <span className="dys-muted" role="status">{categoryMessage}</span>}
+              <Input aria-label="B站投稿分区编号" inputMode="numeric" list="bilibili-posting-partitions" placeholder="选择常用分区，或填写其他分区编号"
+                value={bilibiliPartitionId(target.bilibiliCategory) ?? target.bilibiliCategory ?? ''} maxLength={80}
+                onChange={event=>setTarget({...target,bilibiliCategory:event.target.value.trim() || undefined})}/>
+              <datalist id="bilibili-posting-partitions">
+                {bilibiliPartitions.map(({id,group,name}) => <option key={id} value={id}>{group} / {name}</option>)}
+              </datalist>
+              <span className="dys-muted">选择视频所属的分区。例如软件教程可选「科技 / 软件应用」。</span>
             </label>
           )}
         </div>

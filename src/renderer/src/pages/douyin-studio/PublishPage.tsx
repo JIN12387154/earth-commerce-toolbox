@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
-import { isCloudPlatform } from '@shared/aitoearn'
-import AiToEarnSetup from './AiToEarnSetup'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
@@ -56,8 +54,8 @@ type JobActivity = Partial<Record<DistributionPlatform, string>>
 type LoginCheck = 'opening' | 'waiting' | 'checking' | WebVideoCreatorStatus
 
 function loginFeedback(check: LoginCheck): string {
-  if (check === 'opening') return '正在打开创作台…'
-  if (check === 'waiting') return '请在创作台核对账号，回到投稿页点「检查平台登录」。'
+  if (check === 'opening') return '请在打开的窗口完成平台登录。B 站请选择二维码登录。'
+  if (check === 'waiting') return '请完成登录后检查平台账号。'
   if (check === 'checking') return '正在检查投稿入口…'
   return check.message
 }
@@ -93,8 +91,6 @@ export default function PublishPage(): React.JSX.Element {
   const [activity, setActivity] = useState<JobActivity>({})
   const [jobErrors, setJobErrors] = useState<Record<string, string>>({})
   const [loginChecks, setLoginChecks] = useState<Partial<Record<DistributionPlatform, LoginCheck>>>({})
-  const clearChecks = useCallback(() => { pendingChecks.current.clear(); setLoginChecks({}) }, [])
-  const returnFromLogin = useRef<DistributionPlatform | null>(null)
   const pendingChecks = useRef(new Map<DistributionPlatform, Promise<WebVideoCreatorStatus>>())
   const [selected, setSelected] = useState<DistributionPlatform[]>(distributionPlatforms.slice())
   const lock = useRef(false)
@@ -282,7 +278,7 @@ export default function PublishPage(): React.JSX.Element {
   function plan(platform: DistributionPlatform): PlannedTarget {
     const oldJob = statusByPlatform[platform]
     const checked = loginChecks[platform]
-    let problem = validateTarget(draft, platform, media, typeof checked === 'object' ? checked.maxVideoBytes : undefined, typeof checked === 'object' && checked.coverRequired)
+    let problem = validateTarget(draft, platform, media)
     if (automatic && !problem && (typeof checked !== 'object' || !checked.ready || !checked.verifiedAccountId))
       problem = typeof checked === 'object' ? checked.message : '请先检查平台登录并核对账号'
     if (oldJob?.state === 'submitted') problem = '这份稿已在该平台登记或获受理，可新建稿件后再投稿'
@@ -291,7 +287,7 @@ export default function PublishPage(): React.JSX.Element {
     if (oldJob?.state === 'submitting') problem = '正在处理当前稿件'
     return {
       platform,
-      detail: automatic ? (typeof checked === 'object' ? checked.message : '使用当前档案的 AiToEarn 发布账号。') : postingRoute(draft, platform, cliCapability, !!account).detail,
+      detail: automatic ? (typeof checked === 'object' ? checked.message : '使用当前档案的本机发布账号。') : postingRoute(draft, platform, cliCapability, !!account).detail,
       problem
     }
   }
@@ -329,31 +325,18 @@ export default function PublishPage(): React.JSX.Element {
     }))
   }, [api, brandId])
 
-  useEffect(() => {
-    const onFocus = (): void => {
-      const platform = returnFromLogin.current
-      if (!platform) return
-      returnFromLogin.current = null
-      void checkCreatorLogins([platform])
-    }
-    window.addEventListener('focus', onFocus)
-    return () => window.removeEventListener('focus', onFocus)
-  }, [checkCreatorLogins])
-
   function openCreatorLogin(platform: DistributionPlatform): void {
     void run(async () => {
       pendingChecks.current.delete(platform)
-      returnFromLogin.current = platform
-      setLoginChecks(previous => ({ ...previous, [platform]: 'opening' }))
+      setLoginChecks(previous => ({...previous, [platform]: 'opening'}))
       try {
-        await window.api.creatorAccounts.aiLogin({ brandId, platform })
-        if (mounted.current) setLoginChecks(previous => previous[platform] === 'opening'
-          ? { ...previous, [platform]: 'waiting' } : previous)
+        const result=await window.api.creatorAccounts.socialLogin({brandId,platform})
+        if (mounted.current) setLoginChecks(previous=>({...previous,[platform]:result}))
+        if(result.ready) toast.success(platformGuides[platform].name+'账号已就绪')
+        else toast.error(result.message)
       } catch (failure) {
-        if (returnFromLogin.current === platform) returnFromLogin.current = null
-        if (mounted.current) setLoginChecks(previous => ({
-          ...previous, [platform]: { ready: false, message: errorText(failure) }
-        }))
+        if(mounted.current)setLoginChecks(previous=>({...previous,[platform]:{ready:false,message:errorText(failure)}}))
+        throw failure
       }
     })
   }
@@ -516,7 +499,7 @@ export default function PublishPage(): React.JSX.Element {
           </Button>
           {automatic && (
             <Button size="sm" variant="outline" disabled={locked} onClick={() => openCreatorLogin(platform)}>
-              {isCloudPlatform(platform) ? '授权平台账号' : '在 Chrome 登录'}
+              登录 / 换号
             </Button>
           )}
           {!automatic && job?.mode === 'web' && job.state === 'handed_off' && (
@@ -634,7 +617,7 @@ export default function PublishPage(): React.JSX.Element {
               {automatic ? (Object.values(loginChecks).includes('checking') ? '正在检查登录…' : '检查平台登录') : '检查素材与队列'}
             </Button>
           </div>
-          {automatic && <AiToEarnSetup key={brandId} brandId={brandId} brandName={brand.name} disabled={locked} onChange={clearChecks} />}
+          {automatic && <span className="dys-muted">social-auto-upload · 本机发布</span>}
           {automatic && Object.keys(loginChecks).length > 0 && (
             <div className="dys-login-results" role="status" aria-label="平台登录检查" aria-live="polite">
               {distributionPlatforms.map(platform => {
@@ -671,7 +654,7 @@ export default function PublishPage(): React.JSX.Element {
           <section className="dys-stack">
             <div className={`dys-between dys-target-group ${automatic ? '' : 'is-web'}`}>
               <h3>{automatic ? '视频自动发布' : '图文创作台投稿'}</h3>
-              <span className="dys-muted">{automatic ? '首次打开「AiToEarn 发布设置」连接账号' : '在创作台上传并发布'}</span>
+              <span className="dys-muted">{automatic ? '首次使用请点各平台的「登录 / 换号」' : '在创作台上传并发布'}</span>
             </div>
             {allPlans.map(renderTarget)}
           </section>
@@ -776,17 +759,15 @@ export default function PublishPage(): React.JSX.Element {
                     onClick={() =>
                       void run(async () => {
                         const accounts = window.api.creatorAccounts
-                        if (job.browserPublish && isCloudPlatform(job.platform)) {
-                          await accounts.aiOpen({ brandId, destination: 'center' })
-                        } else if (job.browserPublish) {
-                          await accounts.aiLogin({ brandId, platform: job.platform })
+                        if (job.browserPublish) {
+                          await accounts.socialReview({ brandId, platform: job.platform })
                         } else {
                           await accounts.open({ brandId, platform: job.platform, mode: 'account' })
                         }
                       })
                     }
                   >
-                    {job.aiFlow ? '打开 AiToEarn 核对' : '打开创作台核对'}
+                    打开创作台核对
                   </Button>
                 )}
                 {(job.state === 'unknown' ||
@@ -903,7 +884,7 @@ export default function PublishPage(): React.JSX.Element {
         />
       )}
       {retryReview && <Dialog open onOpenChange={open=>{if(!open)setRetryReview(null)}}><DialogContent>
-        <DialogHeader><DialogTitle>重新发布到{platformGuides[retryReview.job.platform].name}</DialogTitle><DialogDescription>{retryReview.account}。请核对原任务《{retryReview.job.title}》及平台默认可见范围。{isCloudPlatform(retryReview.job.platform)?'本次会将视频和封面上传至 AiToEarn 素材空间。':'本次将通过 AiToEarn 的 Chrome 扩展投稿。'}</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>重新发布到{platformGuides[retryReview.job.platform].name}</DialogTitle><DialogDescription>{retryReview.account}。请核对原任务《{retryReview.job.title}》及平台默认可见范围。本次由 social-auto-upload 在本机向该平台投稿。</DialogDescription></DialogHeader>
         <DialogFooter><Button variant="outline" onClick={()=>setRetryReview(null)}>取消</Button><Button onClick={()=>{const {job,accountId}=retryReview;setRetryReview(null);void run(()=>publishVideoJob(job,accountId))}}>确认重试</Button></DialogFooter>
       </DialogContent></Dialog>}
       {editing && (
@@ -933,7 +914,7 @@ export default function PublishPage(): React.JSX.Element {
             <DialogHeader>
               <DialogTitle>确认发布到 {shownPlans.filter(({ problem }) => !problem).length} 个平台</DialogTitle>
               <DialogDescription>
-                请核对「{brand.name}」的发布账号和稿件。抖音、小红书、视频号通过 Chrome 的 AiToEarn 扩展发布。快手、B 站会将所选视频及封面上传至 AiToEarn 素材空间并提交。可见范围沿用平台默认设置。
+                请核对「{brand.name}」的发布账号和稿件。social-auto-upload 会将所选视频、封面和文案直接提交到勾选的平台。可见范围沿用平台默认设置。
               </DialogDescription>
             </DialogHeader>
             <ul className="dys-stack">

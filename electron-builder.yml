@@ -6,8 +6,9 @@ directories:
   output: dist
 afterPack: scripts/windows/brand-package.cjs
 extraResources:
-  - from: resources/aitoearn
-    to: aitoearn
+  - from: resources/social-publisher
+    to: social-publisher
+    filter: ['**/*', '!**/__pycache__/**', '!**/*.pyc']
   - from: resources/web
     to: web
   - from: src/panel/public
@@ -31,6 +32,10 @@ asarUnpack:
   - '**/*.node'
   - resources/**
 win:
+  extraResources:
+    - from: resources/social-runtime
+      to: social-runtime
+      filter: ['**/*', '!**/__pycache__/**', '!**/*.pyc']
   executableName: EarthCommerceToolbox
   icon: build/desktop-icon.ico
   target:
