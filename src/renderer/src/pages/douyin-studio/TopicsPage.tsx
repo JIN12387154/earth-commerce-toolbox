@@ -3,7 +3,7 @@ import { ExternalLink, Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import type { DouyinTopic } from '@shared/douyin-studio'
+import type { DouyinTopic, DouyinTopicSearchResult } from '@shared/douyin-studio'
 import { dateText, numberText, sourceUrl, useReadRequest, useStudio } from './studio-state'
 
 type Sort = 'likes' | 'latest'
@@ -82,7 +82,7 @@ export default function TopicsPage(): React.JSX.Element {
   const [keyword, setKeyword] = useState(initialSearch.keyword)
   const [sort, setSort] = useState<Sort>(initialSearch.sort)
   const [search, setSearch] = useState<TopicSearch>(initialSearch)
-  const [topics, setTopics] = useState<DouyinTopic[]>([])
+  const [result, setResult] = useState<DouyinTopicSearchResult | null>(null)
   const [newTitle, setNewTitle] = useState<string | null>(null)
   const [searched, setSearched] = useState(false)
   const { run, busy, error } = useReadRequest()
@@ -92,12 +92,12 @@ export default function TopicsPage(): React.JSX.Element {
       const next = { keyword: value.trim(), sort: order }
       if (!next.keyword) return
       setSearch(next)
-      setTopics([])
+      setResult(null)
       setSearched(true)
       void run(
         () => api.topics(next),
-        (results) => {
-          setTopics(results)
+        (nextResult) => {
+          setResult(nextResult)
           try {
             localStorage.setItem(storageKey, JSON.stringify(next))
           } catch {
@@ -113,6 +113,9 @@ export default function TopicsPage(): React.JSX.Element {
     const timer = window.setTimeout(() => find(initialSearch.keyword, initialSearch.sort), 0)
     return () => window.clearTimeout(timer)
   }, [find, initialSearch])
+
+  const topics = result?.state === 'results' ? result.items : []
+  const browserSearch = result?.state === 'browser'
 
   return (
     <>
@@ -173,7 +176,7 @@ export default function TopicsPage(): React.JSX.Element {
       <div className="dys-topics-grid">
         <section aria-label="选题结果" className="dys-stack" aria-busy={busy}>
           <p className="dys-meta">
-            当前检索「{search.keyword}」 · {sortNames[search.sort]}
+            当前检索「{search.keyword}」{browserSearch ? '' : ` · ${sortNames[search.sort]}`}
           </p>
           {error && (
             <p role="alert" className="dys-card dys-error">
@@ -185,11 +188,23 @@ export default function TopicsPage(): React.JSX.Element {
               正在检索抖音作品…
             </p>
           )}
-          {searched && !busy && !error && !topics.length && (
+          {browserSearch ? (
+            <div className="dys-card space-y-2" role="status">
+              <p>当前抖音官方 CLI 未开放视频搜索。可在抖音网页继续搜索此关键词。</p>
+              <a
+                className="dys-link inline-flex items-center gap-1"
+                href={`https://www.douyin.com/search/${encodeURIComponent(search.keyword.toWellFormed())}?type=video`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                在抖音搜索 <ExternalLink aria-hidden="true" />
+              </a>
+            </div>
+          ) : result?.state === 'results' && topics.length === 0 ? (
             <p className="dys-card dys-empty">
               没有找到与「{search.keyword}」匹配的作品。可以更换关键词或点击刷新。
             </p>
-          )}
+          ) : null}
           {topics.map((topic) => {
             const url = sourceUrl(topic.url)
             const title = topic.title || '未提供作品标题'

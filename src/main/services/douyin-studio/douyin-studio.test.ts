@@ -6,6 +6,7 @@ import type { DouyinAccount } from '../../../shared/douyin-studio'
 import {
   isVerifiedScopedCliVersion,
   OfficialCliError,
+  OfficialCliUnknownCommandError,
   parseOfficialJson,
   type OfficialCommand
 } from './official-cli'
@@ -105,10 +106,13 @@ describe('official CLI response projections', () => {
           ]
         }
       })
-    const items = await new DouyinRead(run, () => true).topics({
+    const result = await new DouyinRead(run, () => true).topics({
       keyword: '--含字关键词',
       sort: 'latest'
     })
+    expect(result.state).toBe('results')
+    if (result.state !== 'results') throw new Error('Expected in-app search results')
+    const { items } = result
     expect(items.map((item) => item.id.at(-1))).toEqual(['1', '2', '4', '5', '6'])
     expect(items[0]).toMatchObject({
       url: 'https://www.iesdouyin.com/share/video/7421111111111111111/',
@@ -129,6 +133,18 @@ describe('official CLI response projections', () => {
       '20',
       '--search-id=search-chain'
     ])
+  })
+
+  it('offers browser search only when the CLI does not recognize the search command', async () => {
+    const run = vi
+      .fn<OfficialCommand>()
+      .mockRejectedValueOnce(new OfficialCliUnknownCommandError('unknown command', false))
+      .mockRejectedValueOnce(new OfficialCliError('INVALID_ARGUMENT', false))
+    const reader = new DouyinRead(run, () => true)
+    const input = { keyword: '带货测评', sort: 'likes' }
+
+    await expect(reader.topics(input)).resolves.toEqual({ state: 'browser' })
+    await expect(reader.topics(input)).rejects.toThrow('INVALID_ARGUMENT')
   })
 
   it('preserves only the nickname, account hash and official PNG during authorization', async () => {

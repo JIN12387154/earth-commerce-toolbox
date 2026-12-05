@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ChevronDown, Copy, ExternalLink, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Copy, ExternalLink, X } from 'lucide-react'
 import { toast } from 'sonner'
 import type { AppReleaseStatus } from '@shared/releases'
 import { EarthLogo } from '@/components/common/EarthLogo'
@@ -42,15 +42,15 @@ function statusText(status: AppReleaseStatus | null, failed: boolean): string {
     case 'current':
       return status.message || '已是最新版本'
     case 'unconfigured':
-      return '请在更新源中填写 GitHub 仓库。'
+      return '更新服务未配置。'
     case 'error':
-      return status.message || '暂无法连接 GitHub，请稍后重试。'
+      return '暂无法检查更新，请稍后重试。'
     default:
-      return status.repository ? '尚未检查更新' : '请在更新源中填写 GitHub 仓库。'
+      return '尚未检查更新'
   }
 }
 
-type ReleaseAction = 'check' | 'repository' | 'save-token' | 'clear-token' | 'open-link'
+type ReleaseAction = 'check' | 'open-link'
 
 export function ReleaseAnnouncement({ collapsed }: { collapsed: boolean }): React.JSX.Element {
   const [status, setStatus] = useState<AppReleaseStatus | null>(null)
@@ -59,10 +59,7 @@ export function ReleaseAnnouncement({ collapsed }: { collapsed: boolean }): Reac
   const [pending, setPending] = useState<ReleaseAction | null>(null)
   const actionInProgress = useRef(false)
   const [statusFailed, setStatusFailed] = useState(false)
-  const [settingsError, setSettingsError] = useState('')
-  const [repositoryDraft, setRepositoryDraft] = useState<string | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
-  const tokenInput = useRef<HTMLInputElement>(null)
   const release = status?.state === 'update-available' ? status.release : null
   const detail = mode === 'release' && release
   const showingDetail = Boolean(detail)
@@ -71,10 +68,6 @@ export function ReleaseAnnouncement({ collapsed }: { collapsed: boolean }): Reac
       ? `earth.toolbox.update-notice:${status.repository.toLowerCase()}@${release.version}`
       : null
   const checkedVersion = release?.version
-  const repositoryChanged =
-    repositoryDraft !== null &&
-    repositoryDraft.trim().toLowerCase() !== (status?.repository ?? '').toLowerCase()
-  const tokenDisabled = !status?.repository || repositoryChanged || pending !== null
 
   useEffect(() => {
     let active = true
@@ -122,69 +115,29 @@ export function ReleaseAnnouncement({ collapsed }: { collapsed: boolean }): Reac
 
   function changeOpen(nextOpen: boolean): void {
     setOpen(nextOpen)
-    if (nextOpen) {
-      setMode('announcement')
-      return
-    }
-    setRepositoryDraft(null)
-    setSettingsError('')
-    if (tokenInput.current) tokenInput.current.value = ''
+    if (nextOpen) setMode('announcement')
   }
 
-  async function runAction(
-    action: ReleaseAction,
-    run: () => Promise<AppReleaseStatus | void>,
-    error: string
-  ): Promise<void> {
+  async function runAction(action: ReleaseAction): Promise<void> {
     if (actionInProgress.current) return
     actionInProgress.current = true
     setPending(action)
-    setSettingsError('')
-    if (action === 'check') setStatusFailed(false)
     try {
-      const next = await run()
-      if (next) {
-        setStatus(next)
+      if (action === 'check') {
         setStatusFailed(false)
-      }
-      if (action === 'repository') {
-        setRepositoryDraft(null)
-        if (tokenInput.current) tokenInput.current.value = ''
+        const next = await window.api.releases.check()
+        setStatus(next)
+        if (next.state === 'update-available' && next.release) setMode('release')
+      } else {
+        await window.api.releases.openLink('release')
       }
     } catch {
       if (action === 'check') setStatusFailed(true)
-      else if (action === 'open-link') toast.error(error)
-      else setSettingsError(error)
+      else toast.error('暂无法打开下载页，请重试。')
     } finally {
       actionInProgress.current = false
       setPending(null)
     }
-  }
-
-  function saveRepository(event: FormEvent<HTMLFormElement>): void {
-    event.preventDefault()
-    const repository = repositoryDraft ?? status?.repository ?? ''
-    void runAction(
-      'repository',
-      () => window.api.releases.setRepository(repository),
-      '仓库保存失败，请核对 owner/repo 格式后重试。'
-    )
-  }
-
-  function saveToken(event: FormEvent<HTMLFormElement>): void {
-    event.preventDefault()
-    const input = tokenInput.current
-    if (!input?.value.trim()) {
-      setSettingsError('请输入 GitHub 访问令牌。')
-      return
-    }
-    const token = input.value.trim()
-    input.value = ''
-    void runAction(
-      'save-token',
-      () => window.api.releases.setToken(token),
-      '令牌保存失败，请核对令牌和仓库设置后重试。'
-    )
   }
 
   const checking = status?.state === 'checking' || pending === 'check'
@@ -280,13 +233,7 @@ export function ReleaseAnnouncement({ collapsed }: { collapsed: boolean }): Reac
                 type="button"
                 size="sm"
                 disabled={pending !== null}
-                onClick={() =>
-                  void runAction(
-                    'open-link',
-                    () => window.api.releases.openLink('release'),
-                    '暂无法打开 GitHub 发布页，请重试。'
-                  )
-                }
+                onClick={() => void runAction('open-link')}
               >
                 打开下载页
                 <ExternalLink aria-hidden="true" />
@@ -347,109 +294,16 @@ export function ReleaseAnnouncement({ collapsed }: { collapsed: boolean }): Reac
               >
                 {statusText(status, statusFailed)}
               </p>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={checking || pending !== null || (!status && !statusFailed)}
-                  onClick={() =>
-                    void runAction('check', window.api.releases.check, '暂无法检查更新。')
-                  }
-                >
-                  {checking ? '检查中…' : '检查更新'}
-                </Button>
-                {release && (
-                  <Button type="button" size="sm" onClick={() => setMode('release')}>
-                    查看新版
-                  </Button>
-                )}
-              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={checking || pending !== null || (!status && !statusFailed)}
+                onClick={() => void runAction('check')}
+              >
+                {checking ? '检查中…' : '检查更新'}
+              </Button>
             </div>
-            <details className="group rounded-lg border">
-              <summary className="flex cursor-pointer list-none items-center justify-between rounded-lg px-3 py-2 text-xs font-medium focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
-                更新源
-                <ChevronDown aria-hidden="true" className="size-4 group-open:rotate-180" />
-              </summary>
-              <div className="space-y-3 border-t px-3 py-2">
-                <form onSubmit={saveRepository} className="space-y-1">
-                  <label htmlFor="toolbox-release-repository" className="text-xs font-medium">
-                    GitHub 仓库
-                  </label>
-                  <div className="flex flex-wrap gap-2">
-                    <input
-                      id="toolbox-release-repository"
-                      className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-                      placeholder="owner/repo"
-                      value={repositoryDraft ?? status?.repository ?? ''}
-                      onChange={(event) => setRepositoryDraft(event.target.value)}
-                      autoComplete="off"
-                      spellCheck={false}
-                      maxLength={256}
-                      disabled={pending !== null}
-                    />
-                    <Button type="submit" variant="outline" size="sm" disabled={pending !== null}>
-                      保存仓库
-                    </Button>
-                  </div>
-                </form>
-                <form onSubmit={saveToken} className="space-y-1">
-                  <label htmlFor="toolbox-release-token" className="text-xs font-medium">
-                    GitHub 访问令牌
-                  </label>
-                  <div className="flex flex-wrap gap-2">
-                    <input
-                      id="toolbox-release-token"
-                      ref={tokenInput}
-                      type="password"
-                      className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-                      autoComplete="off"
-                      spellCheck={false}
-                      maxLength={256}
-                      disabled={tokenDisabled}
-                      aria-describedby="toolbox-release-token-status"
-                    />
-                    <Button type="submit" variant="outline" size="sm" disabled={tokenDisabled}>
-                      保存令牌
-                    </Button>
-                    {status?.hasToken && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={tokenDisabled}
-                        onClick={() => {
-                          if (tokenInput.current) tokenInput.current.value = ''
-                          void runAction(
-                            'clear-token',
-                            () => window.api.releases.setToken(''),
-                            '令牌清除失败，请重试。'
-                          )
-                        }}
-                      >
-                        清除令牌
-                      </Button>
-                    )}
-                  </div>
-                  <p
-                    id="toolbox-release-token-status"
-                    role="status"
-                    className="text-xs text-muted-foreground"
-                  >
-                    {repositoryChanged
-                      ? '请先保存仓库。'
-                      : status?.hasToken
-                        ? '已保存访问令牌。'
-                        : '私有仓可选用仓库内容只读的 fine-grained 令牌。'}
-                  </p>
-                </form>
-                {settingsError && (
-                  <p role="alert" className="text-xs text-red-700">
-                    {settingsError}
-                  </p>
-                )}
-              </div>
-            </details>
           </>
         )}
       </DialogContent>

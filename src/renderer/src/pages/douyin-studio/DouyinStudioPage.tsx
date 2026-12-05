@@ -12,6 +12,7 @@ import {
 import type { DouyinAccount, DouyinLogin } from '@shared/douyin-studio'
 import { OWNER_CREATOR_ID, type CreatorBrand, type CreatorState } from '@shared/creator-accounts'
 import { CreatorAccountsDialog } from './CreatorAccountsDialog'
+import { DouyinStudioGuide } from './DouyinStudioGuide'
 import { dateText, errorText, type StudioContext, type TopicDraft } from './studio-state'
 import './studio.css'
 
@@ -301,6 +302,7 @@ function BrandStudio({
         <div className="dys-header-top">
           <h1>抖音运营</h1>
           <div className="dys-inline">
+            <DouyinStudioGuide />
             <label className="dys-industry">
               <span>行业档案</span>
               <select

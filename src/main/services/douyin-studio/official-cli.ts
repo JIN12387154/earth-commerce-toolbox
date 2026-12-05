@@ -57,6 +57,8 @@ export class OfficialCliError extends Error {
   }
 }
 
+export class OfficialCliUnknownCommandError extends OfficialCliError {}
+
 export function officialCliPath(): string | null {
   const root = process.env.LOCALAPPDATA
   if (process.platform !== 'win32' || !root || !isAbsolute(root)) return null
@@ -112,7 +114,11 @@ function envelopeError(response: JsonObject): OfficialCliError {
     if (error instanceof OfficialCliError) return error
   }
   const safeCode = /^[A-Z][A-Z0-9_]{1,60}$/.test(code) ? `（${code}）` : ''
-  return new OfficialCliError(`抖音官方 CLI 请求未完成${safeCode}${reference}。`, false)
+  const message = `抖音官方 CLI 请求未完成${safeCode}${reference}。`
+  if (code === 'INVALID_ARGUMENT' && text(fault.message).startsWith('unknown command ')) {
+    return new OfficialCliUnknownCommandError(message, false)
+  }
+  return new OfficialCliError(message, false)
 }
 
 const definitiveBusinessRejections = new Set([

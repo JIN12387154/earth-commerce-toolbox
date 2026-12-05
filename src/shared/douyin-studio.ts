@@ -24,6 +24,10 @@ export interface DouyinTopic {
   url: string
 }
 
+export type DouyinTopicSearchResult =
+  | { state: 'results'; items: DouyinTopic[] }
+  | { state: 'browser' }
+
 export interface DouyinWork {
   id: string
   title: string
@@ -85,7 +89,7 @@ export interface DouyinStudioAPI {
   openInstallGuide(): Promise<void>
   beginLogin(): Promise<DouyinLogin>
   completeLogin(): Promise<DouyinLogin>
-  topics(input: { keyword: string; sort: 'likes' | 'latest' }): Promise<DouyinTopic[]>
+  topics(input: { keyword: string; sort: 'likes' | 'latest' }): Promise<DouyinTopicSearchResult>
   works(cursor?: string): Promise<DouyinPage<DouyinWork>>
   comments(input: { workId: string; cursor?: string }): Promise<DouyinPage<DouyinComment>>
   pickClip(): Promise<DouyinClip | null>

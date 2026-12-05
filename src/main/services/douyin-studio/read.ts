@@ -7,6 +7,7 @@ import type {
   DouyinLogin,
   DouyinPage,
   DouyinTopic,
+  DouyinTopicSearchResult,
   DouyinWork
 } from '../../../shared/douyin-studio'
 import {
@@ -15,6 +16,7 @@ import {
   date,
   decimal,
   entries,
+  OfficialCliUnknownCommandError,
   record,
   text,
   type OfficialCommand
@@ -158,7 +160,7 @@ export class DouyinRead {
     return this.pendingLogin
   }
 
-  async topics(input: unknown): Promise<DouyinTopic[]> {
+  async topics(input: unknown): Promise<DouyinTopicSearchResult> {
     const args = record(input)
     const keyword = text(args.keyword).trim()
     if (
@@ -176,20 +178,26 @@ export class DouyinRead {
     let searchId = ''
     // Results can contain repetitions, dead links, or fewer entries than requested.
     for (let page = 0; page < 3; page++) {
-      const payload = await this.run([
-        'search',
-        'video',
-        '--keyword=' + keyword,
-        '--count',
-        searchPageSize,
-        '--publish-time',
-        '7',
-        '--sort-type',
-        args.sort === 'likes' ? '1' : '2',
-        '--cursor',
-        cursor,
-        ...(searchId ? ['--search-id=' + searchId] : [])
-      ])
+      let payload: Record<string, unknown>
+      try {
+        payload = await this.run([
+          'search',
+          'video',
+          '--keyword=' + keyword,
+          '--count',
+          searchPageSize,
+          '--publish-time',
+          '7',
+          '--sort-type',
+          args.sort === 'likes' ? '1' : '2',
+          '--cursor',
+          cursor,
+          ...(searchId ? ['--search-id=' + searchId] : [])
+        ])
+      } catch (error) {
+        if (error instanceof OfficialCliUnknownCommandError) return { state: 'browser' }
+        throw error
+      }
       assertBusinessSuccess(payload)
       const result = record(payload.data)
       for (const item of entries(result.video_list)) {
@@ -222,7 +230,7 @@ export class DouyinRead {
       if (items.size >= 5 || !next || !searchId) break
       cursor = next
     }
-    return [...items.values()]
+    return { state: 'results', items: [...items.values()] }
   }
 
   async works(input: unknown): Promise<DouyinPage<DouyinWork>> {
