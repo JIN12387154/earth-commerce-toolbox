@@ -158,6 +158,68 @@ jobs:
             $same = python -c 'import os,sys; print(all(os.path.exists(p) for p in sys.argv[1:]) and os.path.samefile(*sys.argv[1:]))' $Left $Right
             return $LASTEXITCODE -eq 0 -and $same -ceq 'True'
           }
+          function Read-ShortcutTarget([string]$Link, [string]$Label) {
+            if (!(Test-Path -LiteralPath $Link -PathType Leaf)) { throw "Shortcut is missing: $Link" }
+            $length = (Get-Item -LiteralPath $Link).Length
+            Write-Host "$Label original shortcut '$Link' has $length bytes."
+            if ($length -le 0) { throw "Shortcut is empty: $Link" }
+            $target = $null
+            try {
+              $shell = New-Object -ComObject Shell.Application
+              $folder = $shell.Namespace((Split-Path -Parent $Link))
+              $item = $folder.ParseName((Split-Path -Leaf $Link))
+              $target = $item.GetLink.Path
+            } catch {
+              Write-Host "$Label Shell.Application link metadata unavailable."
+            }
+            if (!$target) {
+              try {
+                $copy = Join-Path $env:RUNNER_TEMP "earth-original-$Label.lnk"
+                Copy-Item -LiteralPath $Link -Destination $copy
+                $wsh = New-Object -ComObject WScript.Shell
+                $target = $wsh.CreateShortcut($copy).TargetPath
+              } catch {
+                Write-Host "$Label ASCII copy link metadata unavailable."
+              }
+            }
+            Write-Host "$Label shortcut target metadata: '$target'"
+            return $target
+          }
+          function Get-ReadyCount([string]$Log) {
+            if (!(Test-Path -LiteralPath $Log -PathType Leaf)) { return 0 }
+            return @(Select-String -LiteralPath $Log -SimpleMatch '[Web] Server ready on port:').Count
+          }
+          function Assert-LinkLaunch([string]$Link, [string]$Label, [string]$Exe, [string]$Db, [string]$Log) {
+            if (Find-InstallProcess $Exe) { throw "The installation was already running before $Label launch." }
+            $before = Get-ReadyCount $Log
+            try {
+              Start-Process -FilePath $Link -Verb Open -ErrorAction Stop
+              Wait-Until {
+                (Find-InstallProcess $Exe) -and (Test-Path -LiteralPath $Db -PathType Leaf) -and
+                (Get-ReadyCount $Log) -gt $before
+              } 60 "Opening the original $Label shortcut did not start the expected executable and initialize SQLite."
+              $running = @()
+              $windows = @()
+              for ($attempt = 0; $attempt -lt 20; $attempt++) {
+                $running = @(Find-InstallProcess $Exe)
+                if (!$running.Count) { throw "The application exited after $Label launch." }
+                $windows = @($running | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero })
+                if ($windows.Count) { break }
+                Start-Sleep -Milliseconds 250
+              }
+              $paths = @($running | Select-Object -ExpandProperty Path -Unique)
+              Write-Host "$Label original shortcut started: $($paths -join ', ')"
+              if ($windows.Count) {
+                Write-Host "$Label window title: $($windows.MainWindowTitle -join ', ')"
+              } else {
+                Write-Host "$Label startup confirmed by a new application readiness log entry and SQLite; no main window handle exposed on this runner."
+              }
+            } finally {
+              Find-InstallProcess $Exe | ForEach-Object { Stop-Process -InputObject $_ -Force -ErrorAction SilentlyContinue }
+              Wait-Until { !(Find-InstallProcess $Exe) } 20 "Test installation still has running processes after $Label launch."
+            }
+            Assert-Database $Db
+          }
 
           $brand = '地球带货日记·工作箱'
           $desktop = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) "$brand.lnk"
@@ -174,11 +236,8 @@ jobs:
           }
 
           Invoke-Setup $env:EARTH_INSTALLER @('/S', '/currentuser')
-          $shortcuts = New-Object -ComObject WScript.Shell
-          $desktopTarget = if (Test-Path -LiteralPath $desktop -PathType Leaf) { $shortcuts.CreateShortcut($desktop).TargetPath }
-          $startTarget = if (Test-Path -LiteralPath $start -PathType Leaf) { $shortcuts.CreateShortcut($start).TargetPath }
-          Write-Host "Desktop shortcut '$desktop' => '$desktopTarget'"
-          Write-Host "Start menu shortcut '$start' => '$startTarget'"
+          $desktopTarget = Read-ShortcutTarget $desktop 'desktop'
+          $startTarget = Read-ShortcutTarget $start 'start-menu'
           Write-Host "Runner LOCALAPPDATA: '$env:LOCALAPPDATA'"
 
           $displayNames = @('地球带货工具箱', "地球带货工具箱 $env:EARTH_VERSION", $brand, "$brand $env:EARTH_VERSION")
@@ -212,10 +271,10 @@ jobs:
           if ($registeredLocation -and !(Test-SameFile (Split-Path -Parent $exe) $registeredLocation)) {
             throw 'The HKCU installation and uninstall records identify different directories.'
           }
-          if (!$desktopTarget -or !$startTarget -or
-            !(Test-Path -LiteralPath $desktopTarget -PathType Leaf) -or !(Test-Path -LiteralPath $startTarget -PathType Leaf) -or
-            !(Test-SameFile $desktopTarget $exe) -or !(Test-SameFile $startTarget $exe)) {
-            throw 'The two shortcuts must target the same executable recorded by the per-user installation.'
+          foreach ($target in @($desktopTarget, $startTarget)) {
+            if ($target -and !(Test-SameFile $target $exe)) {
+              throw "Shortcut metadata points to the wrong executable: '$target'."
+            }
           }
           $metadata = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
           if ($metadata.ProductName -cne $brand -or $metadata.ProductVersion -notin @($env:EARTH_VERSION, "${env:EARTH_VERSION}.0")) {
@@ -224,33 +283,10 @@ jobs:
           if ((Test-Path -LiteralPath $db) -or (Find-InstallProcess $exe)) {
             throw 'The application started before the explicit launch check.'
           }
-          Write-Host "Installed product and shortcuts match $brand $env:EARTH_VERSION."
+          Write-Host "Installed product is $brand $env:EARTH_VERSION."
 
-          $appProcess = Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -PassThru
-          try {
-            Wait-Until {
-              $appProcess.Refresh()
-              if ($appProcess.HasExited) { throw "Application exited during startup ($($appProcess.ExitCode))." }
-              (Test-Path -LiteralPath $db -PathType Leaf) -and
-              (Test-Path -LiteralPath $startupLog -PathType Leaf) -and
-              (Select-String -LiteralPath $startupLog -SimpleMatch '[Web] Server ready on port:' -Quiet)
-            } 60 'The application did not complete startup with a fresh database.'
-            for ($attempt = 0; $attempt -lt 20; $attempt++) {
-              $appProcess.Refresh()
-              if ($appProcess.HasExited) { throw "Application exited after startup ($($appProcess.ExitCode))." }
-              if ($appProcess.MainWindowHandle -ne [IntPtr]::Zero) { break }
-              Start-Sleep -Milliseconds 250
-            }
-            if ($appProcess.MainWindowHandle -ne [IntPtr]::Zero) {
-              Write-Host "Main window observed: $($appProcess.MainWindowTitle)"
-            } else {
-              Write-Host 'Main window handle unavailable at database readiness on this runner.'
-            }
-          } finally {
-            Find-InstallProcess $exe | ForEach-Object { Stop-Process -InputObject $_ -Force -ErrorAction SilentlyContinue }
-            Wait-Until { !(Find-InstallProcess $exe) } 20 'Test installation still has running processes.'
-          }
-          Assert-Database $db
+          Assert-LinkLaunch $desktop 'desktop' $exe $db $startupLog
+          Assert-LinkLaunch $start 'start-menu' $exe $db $startupLog
           $databaseHash = (Get-FileHash -LiteralPath $db -Algorithm SHA256).Hash
 
           Invoke-Setup $uninstaller @('/currentuser', '/S')
