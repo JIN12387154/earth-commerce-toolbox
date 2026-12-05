@@ -1,5 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import type { CreatorBrand } from '../../../shared/creator-accounts'
+import { usesCreatorChrome, type CreatorBrand } from '../../../shared/creator-accounts'
+import { getChromeBridge } from '../chrome-creator'
+import { ChromeCreatorPage, type ChromePurpose } from '../chrome-creator/page'
 import type { DistributionHandoff, DistributionPlatform, WebVideoCreatorStatus } from '../../../shared/distribution'
 import { creatorPlatformName, isCreatorPublishOrigin } from '../creator-accounts/pages'
 import { openCreatorPublishWindow } from '../creator-accounts/windows'
@@ -96,7 +98,25 @@ function editable(control: CreatorControl): boolean {
   )
 }
 
+type CreatorFormPage = Pick<CreatorPublishPage, 'platform' | 'snapshot' | 'fill' | 'click' | 'enter' | 'chooseFile'> & {
+  state(control: CreatorControl): Promise<{ visible: boolean; enabled: boolean } | undefined>
+}
+
+async function openWorkspace(brand: CreatorBrand, platform: DistributionPlatform, signal: AbortSignal, purpose: ChromePurpose) {
+  if (usesCreatorChrome(platform) && getChromeBridge().status(brand.id).paired) {
+    const page = new ChromeCreatorPage(getChromeBridge().connection(brand.id), platform, purpose, signal)
+    try { await page.attach() } catch (error) { await page.close(); throw error }
+    return { page, close: () => page.close(), receipt: async () => undefined }
+  }
+  const window = await openCreatorPublishWindow(brand, platform, signal, purpose)
+  const close = (): void => { if (!window.isDestroyed()) window.destroy() }
+  const page = new CreatorPublishPage(window.webContents, platform, signal)
+  try { await page.attach() } catch (error) { close(); throw error }
+  return { page, close, receipt: () => observeWebVideoReceipt(window.webContents, page) }
+}
+
 function assertWorkspace(snapshot: CreatorSnapshot): void {
+  if (snapshot.rateLimited) throw new Error('平台提示访问太频繁，已暂停本次操作。请按平台提示稍后再试。')
   if (snapshot.login) throw new Error(loginMessage)
   if (snapshot.verification) throw new Error(verificationMessage)
   if (snapshot.previousDraft)
@@ -105,7 +125,7 @@ function assertWorkspace(snapshot: CreatorSnapshot): void {
 }
 
 async function waitFor<T>(
-  page: CreatorPublishPage,
+  page: CreatorFormPage,
   signal: AbortSignal,
   timeout: number,
   pick: (snapshot: CreatorSnapshot) => T | undefined | Promise<T | undefined>
@@ -123,7 +143,7 @@ async function waitFor<T>(
 }
 
 async function visibleControl(
-  page: CreatorPublishPage,
+  page: CreatorFormPage,
   snapshot: CreatorSnapshot,
   test: (control: CreatorControl) => boolean
 ): Promise<CreatorControl | undefined> {
@@ -138,7 +158,7 @@ async function visibleControl(
 }
 
 async function uploadInput(
-  page: CreatorPublishPage,
+  page: CreatorFormPage,
   snapshot: CreatorSnapshot,
   kind: 'video' | 'image'
 ): Promise<CreatorControl | undefined> {
@@ -159,7 +179,7 @@ async function uploadInput(
 }
 
 async function fillDraft(
-  page: CreatorPublishPage,
+  page: CreatorFormPage,
   form: CreatorForm,
   { job }: WebVideoMaterials,
   signal: AbortSignal
@@ -218,7 +238,7 @@ async function fillDraft(
 }
 
 async function selectBilibiliCategory(
-  page: CreatorPublishPage,
+  page: CreatorFormPage,
   path: string,
   signal: AbortSignal
 ): Promise<void> {
@@ -254,7 +274,7 @@ async function selectBilibiliCategory(
 }
 
 async function uploadCover(
-  page: CreatorPublishPage,
+  page: CreatorFormPage,
   form: CreatorForm,
   path: string,
   signal: AbortSignal
@@ -320,16 +340,15 @@ export async function checkWebVideoCreator(
   const timeout = AbortSignal.timeout(30_000)
   const checking = AbortSignal.any([signal, timeout])
   try {
-    const window = await openCreatorPublishWindow(brand, platform, checking, 'check')
+    const workspace = await openWorkspace(brand, platform, checking, 'check')
     try {
-      const page = new CreatorPublishPage(window.webContents, platform, checking)
-      await page.attach()
+      const { page } = workspace
       const input = await waitFor(page, checking, 15_000, (state) => uploadInput(page, state, 'video'))
       return input
         ? { ready: true, message: '已登录，可以自动发布视频。' }
         : { ready: false, message: '创作台暂未出现上传入口。请检查网页登录和创作权限。' }
     } finally {
-      if (!window.isDestroyed()) window.destroy()
+      await workspace.close()
     }
   } catch (failure) {
     return { ready: false, message: timeout.aborted ? '30 秒内未收到创作台响应。请打开该平台创作台后再检查。' : creatorError(failure) }
@@ -345,10 +364,9 @@ export function publishWebVideo(brand: CreatorBrand, signal: AbortSignal): WebVi
     if (!video) return { state: 'failed', message: '请选择一条本机成片。' }
     let attempted = false
     try {
-      const window = await openCreatorPublishWindow(brand, job.platform, signal)
+      const workspace = await openWorkspace(brand, job.platform, signal, 'publish')
       try {
-        const page = new CreatorPublishPage(window.webContents, job.platform, signal)
-        await page.attach()
+        const { page } = workspace
         const input = await waitFor(page, signal, controlTimeout, (state) =>
           uploadInput(page, state, 'video')
         )
@@ -373,16 +391,16 @@ export function publishWebVideo(brand: CreatorBrand, signal: AbortSignal): WebVi
         if (!submit) throw new Error('创作台尚未启用发布按钮。请核对视频规格和必填项。')
         const before = await page.snapshot()
         assertWorkspace(before)
-        const receipt = await observeWebVideoReceipt(window.webContents, page)
+        const receipt = await workspace.receipt()
         try {
           progress('正在提交发布并等待平台回执。')
           attempted = true
-          receipt.start()
+          receipt?.start()
           await page.click(submit)
           const deadline = Date.now() + 90_000
           let confirmed = false
           do {
-            const result = receipt.result()
+            const result = receipt?.result()
             if (result?.accepted === true)
               return {
                 state: 'submitted',
@@ -392,6 +410,7 @@ export function publishWebVideo(brand: CreatorBrand, signal: AbortSignal): WebVi
             if (result?.accepted === false)
               return { state: 'failed', message: `${platform}拒绝了本次发布（${result.code}）。` }
             const state = await page.snapshot()
+            if (state.rateLimited) return { state: 'unknown', message: '提交后平台提示访问太频繁。请稍后核对作品列表，避免重复投稿。' }
             if (state.login || state.verification)
               return {
                 state: 'unknown',
@@ -406,7 +425,7 @@ export function publishWebVideo(brand: CreatorBrand, signal: AbortSignal): WebVi
             }
             if (state.publishingError)
               return { state: 'failed', message: `${platform}网页报告发布失败。` }
-            if (!confirmed && !receipt.seenRequest()) {
+            if (!confirmed && !receipt?.seenRequest()) {
               const confirm = await visibleControl(
                 page,
                 state,
@@ -425,10 +444,10 @@ export function publishWebVideo(brand: CreatorBrand, signal: AbortSignal): WebVi
           } while (Date.now() < deadline)
           return { state: 'unknown', message: '已点击发布，平台回执暂未核实。请先到作品列表核对。' }
         } finally {
-          receipt.stop()
+          receipt?.stop()
         }
       } finally {
-        if (!window.isDestroyed()) window.destroy()
+        await workspace.close()
       }
     } catch (failure) {
       if (attempted)

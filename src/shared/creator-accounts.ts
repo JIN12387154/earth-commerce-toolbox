@@ -28,7 +28,18 @@ export interface CreatorPageInput {
   kind?: 'video' | 'images'
 }
 
+export interface ChromeCreatorStatus { paired: boolean; connected: boolean }
+
+export function usesCreatorChrome(platform: PlatformId): boolean {
+  return platform === 'douyin' || platform === 'weixin'
+}
+
 export interface CreatorAccountsAPI {
+  chromeStatus(brandId: string): Promise<ChromeCreatorStatus>
+  chromePair(brandId: string): Promise<void>
+
+  chromeUnpair(brandId: string): Promise<void>
+  chromeFolder(): Promise<string>
   list(): Promise<CreatorState>
   create(input: { name: string; style: string }): Promise<CreatorState>
   update(input: { brandId: string; name: string; style: string }): Promise<CreatorState>

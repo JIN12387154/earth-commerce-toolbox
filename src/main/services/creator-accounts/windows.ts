@@ -101,7 +101,8 @@ async function reloadExpiredDouyinLogin(window: BrowserWindow): Promise<void> {
   const url = contents.getURL()
   if (!allowedCreatorNavigation('douyin', url)) return
   const expired = await contents.executeJavaScript(
-    `(() => /二维码.{0,8}(?:失效|过期)|系统繁忙.{0,16}刷新页面/.test((document.body?.innerText ?? '').slice(0, 4000)))()`
+    `(() => { const text = (document.body?.innerText ?? '').slice(0, 4000)
+      return /二维码.{0,8}(?:失效|过期)/.test(text) && !/频繁|请求过多|系统繁忙/.test(text) })()`
   ).catch(() => false)
   if (expired === true && !contents.isDestroyed() && contents.getURL() === url) contents.reloadIgnoringCache()
 }

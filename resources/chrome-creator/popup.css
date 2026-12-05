@@ -1,0 +1,50 @@
+body {
+  box-sizing: border-box;
+  width: 300px;
+  margin: 0;
+  padding: 18px;
+  color: #18263b;
+  background: #fff;
+  font:
+    14px/1.5 system-ui,
+    sans-serif;
+}
+h1 {
+  font-size: 18px;
+  margin: 0 0 10px;
+}
+p {
+  margin: 8px 0 14px;
+}
+label {
+  display: block;
+  font-weight: 600;
+}
+input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 7px;
+  border: 1px solid #97a6b8;
+  border-radius: 6px;
+}
+button {
+  font: inherit;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: #1769ce;
+  color: white;
+  cursor: pointer;
+}
+#forget {
+  background: #edf2f6;
+  color: #192e47;
+}
+#detail {
+  color: #ad342b;
+}
+input:focus-visible,
+button:focus-visible {
+  outline: 2px solid #174c88;
+  outline-offset: 2px;
+}

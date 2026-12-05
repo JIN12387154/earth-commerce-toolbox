@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "地球带货投稿助手",
+  "version": "1.9.0",
+  "minimum_chrome_version": "120",
+  "description": "连接本机地球带货工具箱，在当前 Chrome 账号的抖音和视频号创作台检查登录、上传选中的素材并投稿。",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzCviKNaPMuxriBjwSXauyMLed4N3/bNkfrMtMedLmK4KytJaC2eG+XeQD6vpyybR8fn8oiKVZEL/I6atF1i+EkvpcMuP+uwjB0U/ihrb7r2rKEAISHyEut8uCd5CNJmeHXS7BQEZofLddMeJv2AVPMk23FT4gGzwTLu3CVxM4KqMZjrOooZvQ5NidSTV2VFPld1b9/fWrzG7qlXRj1ro3k080uhBC8hdMHjcALLaq4vb6Vj1cCEsURJt1ETDONiV6Bq9b/M6yWJ1M50RkTUFD4CuMgFtFWMwjzLJpmO8THin659AoA4tSla4e8K6hu8N1VfKJ2QzFWBz5c+1g6YlLwIDAQAB",
+  "permissions": ["storage", "alarms", "scripting", "webRequest"],
+  "host_permissions": ["https://creator.douyin.com/*", "https://channels.weixin.qq.com/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "地球带货投稿助手",
+    "default_popup": "popup.html"
+  },
+  "icons": {
+    "128": "icon.png"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src ws://127.0.0.1:43819"
+  }
+}

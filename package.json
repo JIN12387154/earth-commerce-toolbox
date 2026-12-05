@@ -1,6 +1,6 @@
 {
   "name": "earth-commerce-toolbox",
-  "version": "1.8.1",
+  "version": "1.9.0",
   "description": "本机创作者监测、内容分析与抖音运营工具箱",
   "license": "GPL-3.0",
   "main": "./out/main/index.js",

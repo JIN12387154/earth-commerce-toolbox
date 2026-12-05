@@ -24,6 +24,7 @@ export interface CreatorControl {
 }
 
 interface PageSignals {
+  rateLimited: boolean
   login: boolean
   verification: boolean
   previousDraft: boolean
@@ -39,6 +40,7 @@ export interface CreatorSnapshot extends PageSignals {
 }
 
 const noSignals: PageSignals = {
+  rateLimited: false,
   login: false,
   verification: false,
   previousDraft: false,
@@ -57,6 +59,7 @@ const pageSignals = `(() => {
   return {
     login: (loginForm && /登录|扫一扫/.test(text)) || /请先登录|账号未登录|登录已失效/.test(alerts) || /^\\s*(登录|扫码登录|欢迎登录)[\\s\\S]{0,120}$/.test(text) ||
       (location.hostname === 'channels.weixin.qq.com' && /登录视频号助手/.test(text.slice(0, 2000))),
+    rateLimited: /(?:访问|操作|请求)(?:过于|过|太)?频繁|请求过多|too many requests/i.test(alerts || text.slice(0, 1500)),
     verification: /安全验证|完成验证|扫码验证|短信验证码|拖动滑块|请输入验证码/.test(alerts),
     previousDraft: /本地浏览器存在.{0,35}未提交|继续上次投稿|是否恢复草稿|是否继续编辑/.test(text),
     uploadError: /上传失败|转码失败|无视频流信息/.test(alerts) || /上传失败，请|转码失败，请|上传失败，重新上传/.test(text),

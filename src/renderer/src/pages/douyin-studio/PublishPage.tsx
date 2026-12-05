@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
+import { usesCreatorChrome, type ChromeCreatorStatus } from '@shared/creator-accounts'
+import ChromeCreatorSetup from './ChromeCreatorSetup'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
@@ -55,7 +57,7 @@ type LoginCheck = 'opening' | 'waiting' | 'checking' | WebVideoCreatorStatus
 
 function loginFeedback(check: LoginCheck): string {
   if (check === 'opening') return '正在打开创作台…'
-  if (check === 'waiting') return '请在创作台完成登录，然后回到投稿页。'
+  if (check === 'waiting') return '请在创作台核对账号，回到投稿页点「检查平台登录」。'
   if (check === 'checking') return '正在检查投稿入口…'
   return check.ready ? '网页登录就绪' : check.message
 }
@@ -90,6 +92,7 @@ export default function PublishPage(): React.JSX.Element {
   const [activity, setActivity] = useState<JobActivity>({})
   const [jobErrors, setJobErrors] = useState<Record<string, string>>({})
   const [loginChecks, setLoginChecks] = useState<Partial<Record<DistributionPlatform, LoginCheck>>>({})
+  const [chrome, setChrome] = useState<ChromeCreatorStatus>({ paired: false, connected: false })
   const returnFromLogin = useRef<DistributionPlatform | null>(null)
   const pendingChecks = useRef(new Map<DistributionPlatform, Promise<WebVideoCreatorStatus>>())
   const [selected, setSelected] = useState<DistributionPlatform[]>(distributionPlatforms.slice())
@@ -333,7 +336,7 @@ export default function PublishPage(): React.JSX.Element {
   function openCreatorLogin(platform: DistributionPlatform): void {
     void run(async () => {
       pendingChecks.current.delete(platform)
-      returnFromLogin.current = platform
+      returnFromLogin.current = chrome.paired && usesCreatorChrome(platform) ? null : platform
       setLoginChecks(previous => ({ ...previous, [platform]: 'opening' }))
       try {
         await window.api.creatorAccounts.open({ brandId, platform, mode: 'account' })
@@ -502,7 +505,7 @@ export default function PublishPage(): React.JSX.Element {
           </Button>
           {automatic && (
             <Button size="sm" variant="outline" disabled={locked} onClick={() => openCreatorLogin(platform)}>
-              登录创作台
+              {chrome.paired && usesCreatorChrome(platform) ? '在 Chrome 打开创作台' : '登录创作台'}
             </Button>
           )}
           {!automatic && job?.mode === 'web' && job.state === 'handed_off' && (
@@ -620,6 +623,7 @@ export default function PublishPage(): React.JSX.Element {
               {automatic ? (Object.values(loginChecks).includes('checking') ? '正在检查登录…' : '检查平台登录') : '检查素材与队列'}
             </Button>
           </div>
+          {automatic && <ChromeCreatorSetup key={brandId} brandId={brandId} brandName={brand.name} disabled={locked} onStatus={setChrome} />}
           {automatic && Object.keys(loginChecks).length > 0 && (
             <div className="dys-login-results" role="status" aria-label="平台登录检查" aria-live="polite">
               {distributionPlatforms.map(platform => {
@@ -907,7 +911,7 @@ export default function PublishPage(): React.JSX.Element {
             <DialogHeader>
               <DialogTitle>确认发布到 {shownPlans.filter(({ problem }) => !problem).length} 个平台</DialogTitle>
               <DialogDescription>
-                工具箱会用「{brand.name}」档案已登录的账号上传成片、填好文案并提交。可见范围使用各创作台当前设置。
+                工具箱将上传成片、填写文案并提交。{chrome.paired ? '抖音和视频号使用配对的 Chrome 当前登录账号。' : ''}请核对「{brand.name}」的目标账号和各创作台当前的可见范围。
               </DialogDescription>
             </DialogHeader>
             <ul className="dys-stack">

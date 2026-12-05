@@ -56,6 +56,11 @@ function studioForBrand(brandId: string): DouyinStudioAPI {
 }
 
 const creatorAccountsAPI: CreatorAccountsAPI = {
+  chromeStatus: id => ipcRenderer.invoke('creatorAccounts:chromeStatus', id),
+  chromePair: id => ipcRenderer.invoke('creatorAccounts:chromePair', id),
+
+  chromeUnpair: id => ipcRenderer.invoke('creatorAccounts:chromeUnpair', id),
+  chromeFolder: () => ipcRenderer.invoke('creatorAccounts:chromeFolder'),
   list: () => ipcRenderer.invoke('creatorAccounts:list'),
   create: (input) => ipcRenderer.invoke('creatorAccounts:create', input),
   update: (input) => ipcRenderer.invoke('creatorAccounts:update', input),

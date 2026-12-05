@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>地球带货投稿助手</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <h1>连接地球带货工具箱</h1>
+    <p id="status" role="status">正在检查连接…</p>
+    <form id="pair">
+      <label for="code">工具箱配对码</label
+      ><input type="password" id="code" autocomplete="off" spellcheck="false" required />
+      <p>在工具箱「抖音运营 → 投稿 → 连接 Chrome」复制配对码，粘贴到上方。</p>
+      <button>授权此 Chrome 配置文件</button>
+    </form>
+    <div id="paired" hidden>
+      <button id="reconnect">重新连接</button> <button id="forget">清除本机配对</button>
+    </div>
+    <p id="detail" role="alert"></p>
+    <script src="popup.js"></script>
+  </body>
+</html>
