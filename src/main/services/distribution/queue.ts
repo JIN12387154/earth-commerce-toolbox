@@ -14,7 +14,8 @@ import type {
 import { distributionImagePresets } from '../../../shared/distribution'
 import type { DouyinPublishPreview } from '../../../shared/douyin-studio'
 import type { DouyinPublisher } from '../douyin-studio/publish'
-import type { WebVideoPublisher } from './web-publish'
+import type { AiFlowRef } from '../../../shared/aitoearn'
+import type { WebVideoPublisher, WebVideoPublishResult } from './web-publish'
 import { DistributionCopies } from './copies'
 import { saveCovers } from './cover-studio'
 import { readCoverVideoMetadata, type CoverVideoMetadata } from './cover-video'
@@ -339,6 +340,26 @@ export class DistributionQueue {
     )
   }
 
+  private finishAiJob(brand: string, id: string, result: WebVideoPublishResult): DistributionJob {
+    return jobView(this.store.updateJob(brand, id, previous => {
+      if (previous.state === 'submitted') return previous
+      let url: string | undefined
+      if (result.state === 'submitted' && result.url) {
+        try { url = receiptUrl(result.url, previous.platform) } catch { /* Ignore an unrecognized external link. */ }
+        if (!url && !result.workId) result = {state:'unknown',message:'AiToEarn 返回的作品链接无法核对。'}
+      }
+      return { ...previous,state:result.state,message:result.message,ownerPid:undefined,updatedAt:now(),
+        receipt:result.state === 'submitted' ? {source:'platform', message:result.message,workId:result.workId,url,recordedAt:now()} : undefined }
+    }))
+  }
+
+  async refreshAiReceipt(brand:string,id:string,resolve:(ref:AiFlowRef)=>Promise<WebVideoPublishResult | undefined>):Promise<DistributionJob> {
+    const job=this.store.job(brand,id)
+    if (job.state !== 'unknown' || !job.aiFlow) return jobView(job)
+    const result=await resolve(job.aiFlow)
+    return result ? this.finishAiJob(brand,id,result) : this.job(brand,id)
+  }
+
   async publishWebVideo(
     brand: string,
     id: string,
@@ -368,17 +389,19 @@ export class DistributionQueue {
           ...previous,
           state: 'submitting',
           browserPublish: true,
-          message: '正在进入创作台并检查网页登录。',
+          message: '正在检查 AiToEarn 发布账号。',
+          aiFlow: undefined,
           receipt: undefined,
           ownerPid: process.pid,
           updatedAt: now()
         }
       })
       if (!claimed) return jobView(started)
-      const update = (message: string): void => {
+      const update = (message: string, tracking?: AiFlowRef): void => {
         const next = this.store.updateJob(brand, id, (previous) => ({
           ...previous,
           message,
+          ...(tracking ? { aiFlow: { ...tracking } } : {}),
           updatedAt: now()
         }))
         notify(jobView(next))
@@ -388,19 +411,7 @@ export class DistributionQueue {
         state: 'unknown' as const,
         message: '网页发布意外中断。请先到作品列表核对。'
       }))
-      const finished = jobView(this.store.updateJob(brand, id, (previous) => ({
-        ...previous,
-        state: result.state,
-        message: result.message,
-        ownerPid: undefined,
-        receipt: result.state === 'submitted' ? {
-          source: 'platform',
-          message: result.message,
-          ...('workId' in result && result.workId ? { workId: result.workId } : {}),
-          recordedAt: now()
-        } : undefined,
-        updatedAt: now()
-      })))
+      const finished = this.finishAiJob(brand,id,result)
       notify(finished)
       return finished
     } finally {

@@ -6,8 +6,8 @@ directories:
   output: dist
 afterPack: scripts/windows/brand-package.cjs
 extraResources:
-  - from: resources/chrome-creator
-    to: chrome-creator
+  - from: resources/aitoearn
+    to: aitoearn
   - from: resources/web
     to: web
   - from: src/panel/public

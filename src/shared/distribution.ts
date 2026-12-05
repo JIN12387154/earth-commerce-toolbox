@@ -1,4 +1,5 @@
 import type { DouyinPublishPreview, DouyinVisibility } from './douyin-studio'
+import type { AiFlowRef } from './aitoearn'
 import type { CoverPlan, CoverRecipe } from './cover-studio'
 
 export const distributionPlatforms = [
@@ -36,6 +37,8 @@ export interface DistributionTarget {
   mediaIds?: string[]
   coverId?: string | null
   bilibiliCategory?: string
+  bilibiliCopyright?: 1 | 2
+  bilibiliSource?: string
   mode?: 'web' | 'douyin-cli'
   visibility?: DouyinVisibility
 }
@@ -81,11 +84,14 @@ export interface DistributionJob {
   mediaIds: string[]
   coverId: string | null
   bilibiliCategory?: string
+  bilibiliCopyright?: 1 | 2
+  bilibiliSource?: string
   mode: 'web' | 'douyin-cli'
   visibility: DouyinVisibility
   state: DistributionJobState
   message: string
   browserPublish?: boolean
+  aiFlow?: AiFlowRef
   receipt?: DistributionReceipt
   createdAt: string
   updatedAt: string
@@ -100,7 +106,10 @@ export interface DistributionHandoff {
 }
 
 export interface WebVideoCreatorStatus {
+  maxVideoBytes?: number
+  coverRequired?: boolean
   ready: boolean
+  verifiedAccountId?: string
   message: string
 }
 
@@ -162,7 +171,8 @@ export interface DistributionAPI {
   prepareWeb(input: { brandId: string; jobId: string }): Promise<DistributionHandoff>
   openWeb(input: { brandId: string; jobId: string }): Promise<DistributionHandoff>
   checkWebVideoCreator(input: { brandId: string; platform: DistributionPlatform }): Promise<WebVideoCreatorStatus>
-  publishWebVideo(input: { brandId: string; jobId: string }): Promise<DistributionJob>
+  publishWebVideo(input: { brandId: string; jobId: string; expectedAccountId: string }): Promise<DistributionJob>
+  refreshAiReceipt(input: { brandId: string; jobId: string }): Promise<DistributionJob>
   reveal(input: {
     brandId: string
     jobId: string

@@ -1,3 +1,4 @@
+import {isCloudPlatform,uploadLimitMessage} from '../../../../shared/aitoearn'
 import {
   distributionPlatforms,
   type DistributionImagePreset,
@@ -91,7 +92,9 @@ export function updateTarget(
 export function validateTarget(
   draft: DistributionDraftInput,
   platform: DistributionPlatform,
-  media: DistributionMedia[]
+  media: DistributionMedia[],
+  maxVideoBytes?: number,
+  coverRequired=false
 ): string {
   const target = targetFor(draft, platform)
   if (!(target.title ?? draft.title).trim()) return '请填写标题'
@@ -102,6 +105,16 @@ export function validateTarget(
     return '请重新选择素材'
   if (draft.kind === 'video' && ids.length !== 1) return '视频投稿需要一条成片'
   const coverId = target.coverId === undefined ? draft.coverId : target.coverId
+  if (draft.kind === 'video') {
+    if ((coverRequired || platform === 'weixin' || platform === 'xiaohongshu') && !coverId) return '请为这个平台选择一张投稿封面'
+    if (platform === 'douyin' && ([...(target.title ?? draft.title)].length > 30 || [...(target.body ?? draft.body)].length > 1000)) return '抖音标题限 30 字，正文限 1000 字'
+    if (isCloudPlatform(platform)) {
+      const bytes = media.find(item=>item.id===ids[0])?.bytes ?? 0
+      if (maxVideoBytes && bytes > maxVideoBytes) return uploadLimitMessage(bytes,maxVideoBytes)
+      if (platform === 'bilibili' && target.bilibiliCopyright === 2 && !target.bilibiliSource?.trim()) return '请在 B 站设置填写转载来源'
+      if (platform === 'bilibili' && !target.bilibiliCategory) return '请在 B 站「设置」选择投稿分区'
+    }
+  }
   if (coverId && !media.some((item) => item.id === coverId && item.kind === 'image' && item.available))
     return '请重新选择封面'
   return ''

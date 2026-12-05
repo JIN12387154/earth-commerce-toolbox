@@ -7,16 +7,16 @@
 **[下载最新版 Windows x64 安装包与校验清单](https://github.com/JIN12387154/earth-commerce-toolbox/releases/latest)**
 
 1. 在本仓库的 Releases 下载文件名以 `-x64.exe` 结尾的安装包，双击安装，打开桌面「地球带货日记·工作箱」。安装包包含浏览器内核、SQLite、FFmpeg 和 FFprobe，适用 Windows 10/11 x64。
-2. 打开「抖音运营 → 投稿」。抖音、视频号已在 Chrome 登录的用户，可点「连接 Chrome」配对。其他平台点「登录创作台」，完成登录后点「检查平台登录」。看到「网页登录就绪」即可投稿。
+2. 打开「抖音运营 → 投稿 → AiToEarn 发布设置」，连接自己的发布账号。
 3. 查看抖音作品数据时，按提示点击「安装抖音官方 CLI」，并授权自己的账号。[抖音官方安装指南](https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/douyin-open-cli-installation-guide.md)
 4. 点击左上角头像查看公告和「检查更新」。发现新版可打开下载页，退出旧版后运行新安装包。
 
-## 使用 Chrome 中已登录的抖音和视频号
+## 连接 AiToEarn 并发布视频
 
-1. 安装工具箱，用平时的 Chrome 打开两个官方创作台，确认账号。每台电脑、每个行业档案首次使用时需要配对。
-2. 本地开发验证使用随安装包附带的扩展。在「抖音运营 → 投稿 → 连接 Chrome」点「打开扩展文件夹」。在 Chrome 地址栏输入 `chrome://extensions`，打开「开发者模式」，点「加载已解压的扩展程序」，选择刚才的 `chrome-creator` 文件夹。面向普通用户的 Chrome 商店版本仍待发布者提交审核。[Chrome 分发说明](https://developer.chrome.com/docs/extensions/how-to/distribute)
-3. 在工具箱点「复制配对码」，在 Chrome 拼图菜单打开「地球带货投稿助手」，粘贴并点「授权此 Chrome 配置文件」。回到投稿页后点「检查平台登录」。配对码 5 分钟有效，登录信息保留在 Chrome。可在工具箱解除此档案的配对。
-4. 选择本机视频、封面和平台，核对 Chrome 当前账号及平台默认可见范围，点「一键发布」并确认。保持工具箱与 Chrome 打开。平台报告限频或要求验证时，该平台任务停止。提交后失去连接时先到作品列表核对，避免重复投稿。
+1. 抖音、小红书和视频号使用已登录的 Chrome。在投稿页点「AiToEarn 发布设置 → 安装官方扩展」，再点「连接 Chrome」。在 AiToEarn 扩展中选择「仅授权」，允许 `http://127.0.0.1:43820/`，确认后刷新连接页并保持打开。[官方插件发布指南](https://docs.aitoearn.ai/zh/use/plugin-publish)
+2. 快手和 B 站使用 AiToEarn 国内开放平台。点「获取 API Key」，将自己的密钥填入工具箱并保存，分别授权平台，点「刷新已授权账号」并选择本行业的账号。密钥由操作系统加密保存在本机。[国内站密钥](https://aitoearn.cn/zh-CN/developer/api-keys)
+3. 在稿件中选择成片和封面，为 B 站选择投稿分区。点击「检查平台登录」，核对每个平台显示的账号名称。工具箱从开放平台读取快手、B 站当前的素材大小限制。
+4. 勾选平台，点「一键发布」并核对确认单。快手和 B 站会把成片和封面上传至 AiToEarn 素材空间。平台作品号、作品链接和错误信息显示在「投稿任务与恢复」。如果开放平台已经创建任务，可用「查询 AiToEarn 回执」继续查询该次投稿。[开放平台发布流程](https://docs.aitoearn.ai/zh/use/publish-flow)
 
 ## 抖音运营
 

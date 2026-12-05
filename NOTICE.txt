@@ -3,7 +3,9 @@
 本次发行于 2026 年 12 月 5 日。修改包括工作箱品牌及公告、本机创作者与作品监测、内容分析、抖音运营、行业账号切换、五平台投稿、视频选帧与封面排版、Windows 安装包和 GitHub Releases 版本检查。
 依赖组件的许可证保留在相应组件目录。FFmpeg 的构建与许可可由 ffmpeg -L 查看。
 
-视频自动发布中的创作台控件适配参考了 MultiPublish（https://github.com/whut09/MultiPublish），
+自 1.10.0 起，视频投稿接入 AiToEarn 的官方插件发布协议及国内开放平台（https://github.com/yikart/AiToEarn，MIT，Copyright (c) 2025 AiToEarn）。桌面安装包通过用户自行安装的官方 Chrome 扩展调用插件服务。
+
+1.9.x 版本的创作台控件适配参考了 MultiPublish（https://github.com/whut09/MultiPublish），
 源码版本 226d488eff69d6d4ae9cbc86c1b22e9ca5aa43ea，许可如下。
 
 MIT License

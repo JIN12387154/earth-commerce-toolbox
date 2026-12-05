@@ -1,6 +1,15 @@
-import { clipboard, ipcMain, shell, type BrowserWindow } from 'electron'
-import { chromeExtensionFolder, getChromeBridge } from '../services/chrome-creator'
-import { isCreatorPlatform, usesCreatorChrome, type CreatorAccountsAPI } from '../../shared/creator-accounts'
+import { ipcMain, type BrowserWindow } from 'electron'
+import {
+  aiSetup,
+  cloudAccount,
+  cloudFor,
+  openAi,
+  openAiAccount,
+  selectAccount
+} from '../services/aitoearn'
+import { saveKey } from '../services/aitoearn/vault'
+import { isCloudPlatform } from '../../shared/aitoearn'
+import { isCreatorPlatform, type CreatorAccountsAPI } from '../../shared/creator-accounts'
 import { getCreatorAccounts } from '../services/creator-accounts'
 import { accountInput } from '../services/creator-accounts/store'
 import {
@@ -21,22 +30,34 @@ export function registerCreatorAccountsIpc(mainWindow: () => BrowserWindow | nul
     })
   }
   const activeId = (input: unknown): string => getCreatorAccounts().requireActive(input).id
-  handle('chromeStatus', async input => {
-    const bridge = getChromeBridge()
-    const state = bridge.status(activeId(input))
-    if (state.paired) await bridge.listen()
-    return state
+  handle('aiSetup', (id) => aiSetup(activeId(id)))
+  handle('aiOpen', (input) => {
+    const { brandId, destination } = accountInput(input)
+    return openAi(activeId(brandId), String(destination))
   })
-  handle('chromePair', async input => {
-    const code = await getChromeBridge().pair(activeId(input))
-    clipboard.writeText(code)
+  handle('aiKey', (input) => {
+    const { brandId, key } = accountInput(input),
+      id = activeId(brandId)
+    saveKey(id, key)
+    return aiSetup(id)
   })
-
-  handle('chromeUnpair', input => getChromeBridge().revoke(activeId(input)))
-  handle('chromeFolder', async () => {
-    const path = chromeExtensionFolder()
-    if (await shell.openPath(path)) throw new Error('Chrome 扩展目录无法打开。')
-    return path
+  handle('aiAccounts', (id) => cloudFor(activeId(id)).cloud.accounts(AbortSignal.timeout(30_000)))
+  handle('aiSelect', async (input) => {
+    const { brandId, platform, accountId } = accountInput(input),
+      id = activeId(brandId)
+    if (!isCreatorPlatform(platform) || !isCloudPlatform(platform) || typeof accountId !== 'string')
+      throw new Error('账号选择无效。')
+    await selectAccount(id, platform, accountId)
+    return aiSetup(activeId(id))
+  })
+  handle('aiCategories', (id) => {
+    const { cloud, account } = cloudAccount(activeId(id), 'bilibili')
+    return cloud.categories(account.id, AbortSignal.timeout(30_000))
+  })
+  handle('aiLogin', (input) => {
+    const { brandId, platform } = accountInput(input)
+    if (!isCreatorPlatform(platform)) throw new Error('发布平台无效。')
+    return openAiAccount(activeId(brandId), platform)
   })
   handle('list', () => getCreatorAccounts().list())
   handle('create', (input) => getCreatorAccounts().create(input))
@@ -55,9 +76,7 @@ export function registerCreatorAccountsIpc(mainWindow: () => BrowserWindow | nul
     return state
   })
   handle('switchTo', (id) => {
-    const previous = getCreatorAccounts().list().activeId
     const state = getCreatorAccounts().switchTo(id)
-    if (state.activeId !== previous) getChromeBridge().cancelPair(previous)
     showCreatorBrand(state.activeId)
     return state
   })
@@ -70,11 +89,7 @@ export function registerCreatorAccountsIpc(mainWindow: () => BrowserWindow | nul
     ) {
       throw new Error('创作平台或窗口类型无效。')
     }
-    return getCreatorAccounts().withActive(brandId, async brand => {
-      if (mode === 'account' && usesCreatorChrome(platform) && getChromeBridge().status(brand.id).paired) {
-        await getChromeBridge().connection(brand.id).call('account', { platform }, AbortSignal.timeout(10_000))
-        return
-      }
+    return getCreatorAccounts().withActive(brandId, async (brand) => {
       await openCreatorPage(brand, platform, mode, kind, undefined, mainWindow())
     })
   })

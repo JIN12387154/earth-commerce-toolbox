@@ -56,11 +56,13 @@ function studioForBrand(brandId: string): DouyinStudioAPI {
 }
 
 const creatorAccountsAPI: CreatorAccountsAPI = {
-  chromeStatus: id => ipcRenderer.invoke('creatorAccounts:chromeStatus', id),
-  chromePair: id => ipcRenderer.invoke('creatorAccounts:chromePair', id),
-
-  chromeUnpair: id => ipcRenderer.invoke('creatorAccounts:chromeUnpair', id),
-  chromeFolder: () => ipcRenderer.invoke('creatorAccounts:chromeFolder'),
+  aiSetup: id => ipcRenderer.invoke('creatorAccounts:aiSetup', id),
+  aiOpen: input => ipcRenderer.invoke('creatorAccounts:aiOpen', input),
+  aiKey: input => ipcRenderer.invoke('creatorAccounts:aiKey', input),
+  aiAccounts: id => ipcRenderer.invoke('creatorAccounts:aiAccounts', id),
+  aiSelect: input => ipcRenderer.invoke('creatorAccounts:aiSelect', input),
+  aiCategories: id => ipcRenderer.invoke('creatorAccounts:aiCategories', id),
+  aiLogin: input => ipcRenderer.invoke('creatorAccounts:aiLogin', input),
   list: () => ipcRenderer.invoke('creatorAccounts:list'),
   create: (input) => ipcRenderer.invoke('creatorAccounts:create', input),
   update: (input) => ipcRenderer.invoke('creatorAccounts:update', input),
@@ -90,6 +92,7 @@ const distributionAPI: DistributionAPI = {
   prepareWeb: (input) => ipcRenderer.invoke('distribution:prepareWeb', input),
   openWeb: (input) => ipcRenderer.invoke('distribution:openWeb', input),
   checkWebVideoCreator: (input) => ipcRenderer.invoke('distribution:checkWebVideoCreator', input),
+  refreshAiReceipt: input => ipcRenderer.invoke('distribution:refreshAiReceipt',input),
   publishWebVideo: (input) => ipcRenderer.invoke('distribution:publishWebVideo', input),
   reveal: (input) => ipcRenderer.invoke('distribution:reveal', input),
   copy: (input) => ipcRenderer.invoke('distribution:copy', input),

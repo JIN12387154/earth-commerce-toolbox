@@ -1,3 +1,5 @@
+import type { AiAccount, AiCategory, AiSetup, CloudPlatform } from './aitoearn'
+
 export const CREATOR_ACCOUNT_PLATFORMS = [
   'douyin',
   'kuaishou',
@@ -28,18 +30,14 @@ export interface CreatorPageInput {
   kind?: 'video' | 'images'
 }
 
-export interface ChromeCreatorStatus { paired: boolean; connected: boolean }
-
-export function usesCreatorChrome(platform: PlatformId): boolean {
-  return platform === 'douyin' || platform === 'weixin'
-}
-
 export interface CreatorAccountsAPI {
-  chromeStatus(brandId: string): Promise<ChromeCreatorStatus>
-  chromePair(brandId: string): Promise<void>
-
-  chromeUnpair(brandId: string): Promise<void>
-  chromeFolder(): Promise<string>
+  aiSetup(brandId: string): Promise<AiSetup>
+  aiOpen(input: { brandId: string; destination: 'connect' | 'extension' | 'keys' | 'center' }): Promise<void>
+  aiKey(input: { brandId: string; key: string }): Promise<AiSetup>
+  aiAccounts(brandId: string): Promise<AiAccount[]>
+  aiSelect(input: {brandId: string; platform: CloudPlatform; accountId: string}): Promise<AiSetup>
+  aiCategories(brandId: string): Promise<AiCategory[]>
+  aiLogin(input: {brandId: string; platform: PlatformId}): Promise<void>
   list(): Promise<CreatorState>
   create(input: { name: string; style: string }): Promise<CreatorState>
   update(input: { brandId: string; name: string; style: string }): Promise<CreatorState>

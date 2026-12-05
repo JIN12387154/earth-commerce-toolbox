@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import type { AiCategory } from '@shared/aitoearn'
+import { errorText } from './studio-state'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -43,6 +45,17 @@ export function PlatformDraftDialog({
   locate(id: string): void
 }): React.JSX.Element {
   const [target, setTarget] = useState(value)
+  const [categories,setCategories]=useState<AiCategory[]>([])
+  const [categoryMessage,setCategoryMessage]=useState('')
+  useEffect(()=>{
+    if(value.platform!=='bilibili'||draft.kind!=='video')return
+    let active=true
+    setCategoryMessage('正在读取这个账号的分区…')
+    void window.api.creatorAccounts.aiCategories(brandId).then(items=>{
+      if(active){setCategories(items);setCategoryMessage(items.length?'':'当前账号没有可选分区。')}
+    }).catch(e=>{if(active)setCategoryMessage(errorText(e))})
+    return ()=>{active=false}
+  },[brandId,value.platform,draft.kind])
   const visibleCoverId = target.coverId === undefined ? draft.coverId : target.coverId
   const assets = (target.mediaIds ?? draft.mediaIds).flatMap(
     (id) => media.find((item) => item.id === id) ?? []
@@ -211,15 +224,18 @@ export function PlatformDraftDialog({
           )}
           {target.platform === 'bilibili' && draft.kind === 'video' && (
             <label className="dys-form-field">
+              <strong>稿件类型</strong>
+              <select className="dys-select" aria-label="B站稿件类型" value={target.bilibiliCopyright ?? 1} disabled={busy} onChange={e=>setTarget({...target,bilibiliCopyright:e.target.value==='2'?2:1})}>
+                <option value={1}>原创（平台默认）</option><option value={2}>转载</option>
+              </select>
+              {target.bilibiliCopyright===2 && <Input value={target.bilibiliSource||''} aria-label="转载来源" placeholder="填写原作品来源" maxLength={500} onChange={e=>setTarget({...target,bilibiliSource:e.target.value})}/>}
               <strong>B站分区</strong>
-              <Input
-                value={target.bilibiliCategory ?? ''}
-                onChange={(event) => setTarget({ ...target, bilibiliCategory: event.target.value || undefined })}
-                disabled={busy}
-                maxLength={80}
-                placeholder="使用创作台默认分区"
-              />
-              <span className="dys-muted">指定分区时，按创作台名称填写。两级分区用斜杠连接，如「知识/科学科普」。</span>
+              <select className="dys-select" value={target.bilibiliCategory ?? ''} disabled={busy || !categories.length} onChange={event=>setTarget({...target,bilibiliCategory:event.target.value||undefined})}>
+                <option value="">选择该账号的投稿分区</option>
+                {target.bilibiliCategory && !categories.some(c=>c.id===target.bilibiliCategory) && <option value={target.bilibiliCategory}>{target.bilibiliCategory}（原稿分区）</option>}
+                {categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+              {categoryMessage && <span className="dys-muted" role="status">{categoryMessage}</span>}
             </label>
           )}
         </div>
