@@ -1,0 +1,182 @@
+name: Verify published Windows installer
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag (for example v1.7.0)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - name: Download and verify the published installer
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          RELEASE_READ_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:RELEASE_TAG
+          if ($tag -cnotmatch '^(?:earth-commerce-toolbox-)?v?(?<version>[0-9]+\.[0-9]+\.[0-9]+)$') {
+            throw 'A published stable version tag is required.'
+          }
+          $version = $Matches.version
+          $installerName = "EarthCommerceToolbox-Setup-$version-x64.exe"
+          $manifestName = 'SHA256SUMS.txt'
+          $release = Invoke-RestMethod -TimeoutSec 25 -Headers @{
+            Accept = 'application/vnd.github+json'
+            Authorization = "Bearer $env:RELEASE_READ_TOKEN"
+          } -Uri "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases/tags/$tag"
+          if ($release.draft -or $release.prerelease -or $release.tag_name -cne $tag) {
+            throw 'The tag does not identify a published stable release.'
+          }
+          $target = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'earth-release-assets')
+          foreach ($assetName in @($manifestName, $installerName)) {
+            $assets = @($release.assets | Where-Object { $_.name -ceq $assetName -and $_.state -eq 'uploaded' })
+            $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/$tag/$assetName"
+            if ($assets.Count -ne 1 -or $assets[0].browser_download_url -ine $url) {
+              throw "Expected one official release asset named $assetName."
+            }
+            Invoke-WebRequest -TimeoutSec 150 -Uri $url -OutFile (Join-Path $target.FullName $assetName)
+          }
+          $installer = Join-Path $target.FullName $installerName
+          $pattern = '^(?<hash>[0-9a-fA-F]{64})  ' + [regex]::Escape($installerName) + '$'
+          $entry = @(Get-Content -LiteralPath (Join-Path $target.FullName $manifestName) |
+            ForEach-Object { [regex]::Match($_, $pattern) } | Where-Object { $_.Success })
+          if ($entry.Count -ne 1 -or (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ine $entry[0].Groups['hash'].Value) {
+            throw 'The installer does not match the published SHA-256.'
+          }
+          "EARTH_INSTALLER=$installer" >> $env:GITHUB_ENV
+          "EARTH_VERSION=$version" >> $env:GITHUB_ENV
+          Write-Host "Verified SHA-256 for $installerName."
+
+      - name: Install, launch and uninstall on a clean profile
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Wait-Until([scriptblock]$Check, [int]$Seconds, [string]$Failure) {
+            $stopwatch = [Diagnostics.Stopwatch]::StartNew()
+            while ($stopwatch.Elapsed.TotalSeconds -lt $Seconds) {
+              if (& $Check) { return }
+              Start-Sleep -Milliseconds 500
+            }
+            throw $Failure
+          }
+          function Invoke-Setup([string]$Exe, [string[]]$Options) {
+            $process = Start-Process -FilePath $Exe -ArgumentList $Options -PassThru
+            if (!$process.WaitForExit(120000)) { throw 'Setup or uninstall process timed out.' }
+            if ($process.ExitCode -ne 0) { throw "Setup or uninstall exited with code $($process.ExitCode)." }
+          }
+          function Assert-Database([string]$Path) {
+            @'
+          import pathlib, sqlite3, sys
+
+          db = pathlib.Path(sys.argv[1]).resolve(strict=True)
+          with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as connection:
+              if connection.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                  raise SystemExit("SQLite integrity check failed")
+              names = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+              if not {"settings", "users", "posts", "download_tasks"} <= names:
+                  raise SystemExit("Application database schema is incomplete")
+          '@ | python - $Path
+            if ($LASTEXITCODE -ne 0) { throw 'Application database verification failed.' }
+          }
+          function Find-InstallProcess([string]$Exe) {
+            Get-Process -Name 'EarthCommerceToolbox' -ErrorAction SilentlyContinue |
+              Where-Object { $_.Path -eq $Exe }
+          }
+
+          $brand = '地球带货日记·工作箱'
+          $desktop = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) "$brand.lnk"
+          $start = Join-Path ([Environment]::GetFolderPath('Programs')) "$brand.lnk"
+          $db = Join-Path $env:USERPROFILE 'EarthCommerceToolboxData\data.db'
+          $startupLog = Join-Path (Split-Path -Parent $db) 'logs\main.log'
+          $legacy = Join-Path $env:APPDATA 'dym\data.db'
+          $profileDescriptor = Join-Path $env:USERPROFILE '.earth-commerce-toolbox-profile.json'
+          if ((Test-Path -LiteralPath $desktop) -or (Test-Path -LiteralPath $start) -or
+            (Test-Path -LiteralPath $db) -or (Test-Path -LiteralPath $legacy) -or
+            (Test-Path -LiteralPath $profileDescriptor) -or (Test-Path -LiteralPath $startupLog) -or
+            $env:EARTH_TOOLBOX_TEST_DATA_DIR) {
+            throw 'The runner does not have a clean application profile.'
+          }
+
+          Invoke-Setup $env:EARTH_INSTALLER @('/S', '/currentuser')
+          $shortcuts = New-Object -ComObject WScript.Shell
+          if (!(Test-Path -LiteralPath $desktop -PathType Leaf) -or !(Test-Path -LiteralPath $start -PathType Leaf)) {
+            throw 'Installer did not create both per-user shortcuts.'
+          }
+          $exe = $shortcuts.CreateShortcut($desktop).TargetPath
+          $installRoot = [IO.Path]::GetFullPath($env:LOCALAPPDATA).TrimEnd('\') + '\'
+          if (!$exe.StartsWith($installRoot, [StringComparison]::OrdinalIgnoreCase) -or
+            (Split-Path -Leaf $exe) -cne 'EarthCommerceToolbox.exe' -or
+            $shortcuts.CreateShortcut($start).TargetPath -ne $exe -or
+            !(Test-Path -LiteralPath $exe -PathType Leaf)) {
+            throw 'Shortcuts do not point to the same per-user installation.'
+          }
+          $metadata = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
+          if ($metadata.ProductName -cne $brand -or $metadata.ProductVersion -notin @($env:EARTH_VERSION, "${env:EARTH_VERSION}.0")) {
+            throw "Unexpected installed product name or version ($($metadata.ProductName), $($metadata.ProductVersion))."
+          }
+          if ((Test-Path -LiteralPath $db) -or (Find-InstallProcess $exe)) {
+            throw 'The application started before the explicit launch check.'
+          }
+          Write-Host "Installed product and shortcuts match $brand $env:EARTH_VERSION."
+
+          $appProcess = Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -PassThru
+          try {
+            Wait-Until {
+              $appProcess.Refresh()
+              if ($appProcess.HasExited) { throw "Application exited during startup ($($appProcess.ExitCode))." }
+              (Test-Path -LiteralPath $db -PathType Leaf) -and
+              (Test-Path -LiteralPath $startupLog -PathType Leaf) -and
+              (Select-String -LiteralPath $startupLog -SimpleMatch '[Web] Server ready on port:' -Quiet)
+            } 60 'The application did not complete startup with a fresh database.'
+            for ($attempt = 0; $attempt -lt 20; $attempt++) {
+              $appProcess.Refresh()
+              if ($appProcess.HasExited) { throw "Application exited after startup ($($appProcess.ExitCode))." }
+              if ($appProcess.MainWindowHandle -ne [IntPtr]::Zero) { break }
+              Start-Sleep -Milliseconds 250
+            }
+            if ($appProcess.MainWindowHandle -ne [IntPtr]::Zero) {
+              Write-Host "Main window observed: $($appProcess.MainWindowTitle)"
+            } else {
+              Write-Host 'Main window handle unavailable at database readiness on this runner.'
+            }
+          } finally {
+            Find-InstallProcess $exe | ForEach-Object { Stop-Process -InputObject $_ -Force -ErrorAction SilentlyContinue }
+            Wait-Until { !(Find-InstallProcess $exe) } 20 'Test installation still has running processes.'
+          }
+          Assert-Database $db
+          $databaseHash = (Get-FileHash -LiteralPath $db -Algorithm SHA256).Hash
+
+          $displayNames = @('地球带货工具箱', "地球带货工具箱 $env:EARTH_VERSION")
+          $entries = @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+            Where-Object { $_.DisplayName -cin $displayNames -and $_.DisplayVersion -eq $env:EARTH_VERSION })
+          if ($entries.Count -ne 1 -or $entries[0].QuietUninstallString -notmatch '^"(?<exe>[^"]+\.exe)"\s+/currentuser\s+/S$') {
+            throw 'The expected per-user NSIS uninstall record is missing.'
+          }
+          $uninstaller = $Matches.exe
+          if ((Split-Path -Parent $uninstaller) -ne (Split-Path -Parent $exe) -or
+            !(Test-Path -LiteralPath $uninstaller -PathType Leaf)) {
+            throw 'The uninstall record points outside the tested installation.'
+          }
+          Invoke-Setup $uninstaller @('/currentuser', '/S')
+          Wait-Until {
+            !(Test-Path -LiteralPath $exe) -and !(Test-Path -LiteralPath $uninstaller) -and
+            !(Test-Path -LiteralPath $desktop) -and !(Test-Path -LiteralPath $start) -and
+            !(Test-Path -LiteralPath $entries[0].PSPath)
+          } 65 'Uninstall left the program, uninstall record or shortcuts in place.'
+          Assert-Database $db
+          if ((Get-FileHash -LiteralPath $db -Algorithm SHA256).Hash -ne $databaseHash) {
+            throw 'Uninstall modified the business database.'
+          }
+          Write-Host 'Silent uninstall removed the program and shortcuts and preserved the SQLite database.'

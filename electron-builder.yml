@@ -1,0 +1,53 @@
+appId: local.earth.commerce.toolbox
+productName: 地球带货工具箱
+copyright: See local LICENSE and NOTICE.txt
+directories:
+  buildResources: build
+  output: dist
+afterPack: scripts/windows/brand-package.cjs
+extraResources:
+  - from: resources/web
+    to: web
+  - from: src/panel/public
+    to: panel
+  - from: resources/ffmpeg
+    to: ffmpeg
+  - from: LICENSE
+    to: LICENSE.txt
+  - from: NOTICE.txt
+    to: NOTICE.txt
+files:
+  - out/**
+  - resources/icon.png
+  - resources/trayTemplate.png
+  - package.json
+  - LICENSE
+  - NOTICE.txt
+  - '!**/*.map'
+  - '!node_modules/better-sqlite3/{deps,src}'
+asarUnpack:
+  - '**/*.node'
+  - resources/**
+win:
+  executableName: EarthCommerceToolbox
+  icon: build/desktop-icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+  forceCodeSigning: false
+  signAndEditExecutable: false
+nsis:
+  artifactName: 'EarthCommerceToolbox-Setup-${version}-${arch}.${ext}'
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: 地球带货日记·工作箱
+  deleteAppDataOnUninstall: false
+  installerLanguages: [zh_CN, en_US]
+  language: '2052'
+  include: build/installer.nsh
+npmRebuild: false
+publish: null
