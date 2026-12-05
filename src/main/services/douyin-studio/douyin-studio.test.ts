@@ -8,6 +8,7 @@ import {
   OfficialCliError,
   OfficialCliUnknownCommandError,
   parseOfficialJson,
+  parseVideoPublishHelp,
   type OfficialCommand
 } from './official-cli'
 import { DouyinPublisher, publishedWork, uploadedMedia } from './publish'
@@ -29,6 +30,18 @@ const commentId = '7451111111111111111'
 const cursor = '9223372036854775807'
 
 describe('official CLI response projections', () => {
+  it('distinguishes posting commands from the installed read-only CLI command list', () => {
+    const readOnly = 'Available Commands:\r\n  list        List published videos\r\n  parse       Get video text\r\n\r\nFlags:\r\n  -h, --help   help for video\r\n'
+    expect(parseVideoPublishHelp('douyin-open-cli version 1.0.12', readOnly)).toEqual({
+      state: 'unsupported', version: '1.0.12'
+    })
+    const posting = 'Available Commands:\n  publish      Publish video\n  upload       Upload video\n  upload-image Upload an image for a video cover\n\nFlags:\n'
+    expect(parseVideoPublishHelp('douyin-open-cli version 1.0.6', posting)).toEqual({
+      state: 'available', version: '1.0.6'
+    })
+    expect(parseVideoPublishHelp('douyin-open-cli version 1.0.12', 'unexpected output').state).toBe('unverified')
+  })
+
   it('enables independent account scope only for the verified Windows CLI versions', () => {
     expect(isVerifiedScopedCliVersion('douyin-open-cli version 1.0.6\r\n')).toBe(true)
     expect(isVerifiedScopedCliVersion('douyin-open-cli version 1.0.12\r\n')).toBe(true)
@@ -201,7 +214,7 @@ describe('official CLI response projections', () => {
   })
 })
 
-async function publisherSetup(): Promise<{
+async function publisherSetup(assertAvailable = async (): Promise<void> => undefined): Promise<{
   root: string
   path: string
   account: DouyinAccount
@@ -228,6 +241,7 @@ async function publisherSetup(): Promise<{
   const makePublisher = (): DouyinPublisher =>
     new DouyinPublisher({
       run,
+      assertAvailable,
       account: async () => ({ ...account }),
       journalDir: () => join(root, 'journal'),
       tempDir: () => root,
@@ -238,6 +252,20 @@ async function publisherSetup(): Promise<{
 }
 
 describe('official CLI submission', () => {
+  it('blocks upload if publishing was removed after preview', async () => {
+    const limitation = '当前抖音 CLI 缺少发布命令。'
+    const assertAvailable = vi.fn<() => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValue(new OfficialCliError(limitation, true))
+    const { path, run, makePublisher, draft } = await publisherSetup(assertAvailable)
+    const publisher = makePublisher()
+    const { fileKey } = await publisher.clip(path)
+    const { ticket } = await publisher.preview({ ...draft, fileKey })
+    await expect(publisher.submit(ticket)).resolves.toMatchObject({ state: 'failed', message: limitation })
+    await expect(publisher.preview({ ...draft, fileKey })).rejects.toThrow(limitation)
+    expect(run).not.toHaveBeenCalled()
+  })
+
   it('checks only locally during preview and sends precisely that snapshot after confirmation', async () => {
     const { path, run, makePublisher, draft } = await publisherSetup()
     const publisher = makePublisher()

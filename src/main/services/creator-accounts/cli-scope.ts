@@ -21,6 +21,7 @@ import { DouyinCliVault, scopedQrPath } from './cli-vault'
 const execute = promisify(execFile)
 const operations = new Set<Promise<unknown>>()
 const duringShutdown = new AbortController()
+export const creatorOperationsSignal = duringShutdown.signal
 let vault: DouyinCliVault | undefined
 let supportedBinary: string | undefined
 

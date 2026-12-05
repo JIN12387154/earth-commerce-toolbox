@@ -113,6 +113,9 @@ function readTarget(raw: unknown, kind: DistributionKind): DistributionTarget {
     ...(target.body === undefined ? {} : { body: asText(target.body, 25_000) }),
     ...(target.mediaIds === undefined ? {} : { mediaIds: asIds(target.mediaIds) }),
     ...(target.coverId === undefined ? {} : { coverId: optionalId(target.coverId) }),
+    ...(platform === 'bilibili' && kind === 'video' && target.bilibiliCategory
+      ? { bilibiliCategory: asText(target.bilibiliCategory, 80) }
+      : {}),
     mode,
     visibility
   }
@@ -195,6 +198,7 @@ export function jobFromDraft(draft: DistributionDraft, target: DistributionTarge
     body: target.body ?? draft.body,
     mediaIds: target.mediaIds ?? draft.mediaIds,
     coverId: target.coverId === undefined ? (draft.coverId ?? null) : target.coverId,
+    ...(target.bilibiliCategory ? { bilibiliCategory: target.bilibiliCategory } : {}),
     mode: target.mode ?? ('web' as const),
     visibility: target.mode === 'douyin-cli' ? (target.visibility ?? 1) : (1 as const)
   }

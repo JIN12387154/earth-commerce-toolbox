@@ -6,4 +6,4 @@
 
 抖音和模型服务使用本机配置。必要许可与版权说明见本地 LICENSE、NOTICE.txt。
 
-在 Windows x64 准备 Node.js 和 C++ 构建工具后，运行 `npm ci` 安装依赖和 Electron 39.3.0 对应的 SQLite 模块，再运行 `npm run build:win` 生成安装包。
+开发者可在 Windows x64 使用 Node.js 24，运行 `npm ci` 安装锁定版本的依赖，再运行 `npm run build:win` 生成安装包。

@@ -126,7 +126,7 @@ function createTray(): void {
       label: '复制网页地址',
       enabled: webInfo.started,
       click: () => {
-        clipboard.writeText(copyUrls.join('\n'))
+        void clipboard.writeText(copyUrls.join('\n')).catch(() => undefined)
       }
     },
     {
@@ -134,7 +134,7 @@ function createTray(): void {
       enabled: copyUrls.length > 0,
       submenu: copyUrls.map((url) => ({
         label: url,
-        click: () => clipboard.writeText(url)
+        click: () => { void clipboard.writeText(url).catch(() => undefined) }
       }))
     },
     { type: 'separator' },
@@ -224,8 +224,9 @@ function createWindow(): BrowserWindow {
     if (clipboardCheckTimer) {
       clearTimeout(clipboardCheckTimer)
     }
-    clipboardCheckTimer = setTimeout(() => {
-      const clipboardText = clipboard.readText()
+    clipboardCheckTimer = setTimeout(async () => {
+      const clipboardText = await clipboard.readText().catch(() => '')
+      if (mainWindow.isDestroyed() || !mainWindow.isFocused()) return
       if (!clipboardText) return
 
       const douyinLink = extractClipboardCreatorLink(clipboardText)

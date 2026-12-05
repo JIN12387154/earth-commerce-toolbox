@@ -190,7 +190,7 @@ export class DistributionStore {
     const next: StoredJob = {
       ...job,
       state: 'unknown',
-      message: '应用在抖音投稿过程中退出。请先到该账号的作品列表核对结果。',
+      message: '应用在投稿过程中退出。请先到对应账号的作品列表核对结果。',
       ownerPid: undefined,
       updatedAt: now()
     }

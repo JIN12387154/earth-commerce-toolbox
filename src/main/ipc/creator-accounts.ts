@@ -50,7 +50,7 @@ export function registerCreatorAccountsIpc(mainWindow: () => BrowserWindow | nul
       throw new Error('创作平台或窗口类型无效。')
     }
     return getCreatorAccounts().withActive(brandId, (brand) =>
-      openCreatorPage(brand, platform, mode, kind)
+      openCreatorPage(brand, platform, mode, kind, undefined, mainWindow())
     )
   })
 }

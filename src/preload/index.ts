@@ -41,6 +41,7 @@ function studioForBrand(brandId: string): DouyinStudioAPI {
     ipcRenderer.invoke('douyinStudio:' + action, brandId, input)
   return {
     account: () => call('account'),
+    publishCapability: () => call('publishCapability'),
     installCli: () => call('installCli'),
     openInstallGuide: () => call('openInstallGuide'),
     beginLogin: () => call('beginLogin'),
@@ -64,6 +65,12 @@ const creatorAccountsAPI: CreatorAccountsAPI = {
 }
 
 const distributionAPI: DistributionAPI = {
+  onJobUpdate: (callback) => {
+    const channel = 'distribution:job-update'
+    const listener = (_event: unknown, update: Parameters<typeof callback>[0]): void => callback(update)
+    ipcRenderer.on(channel, listener)
+    return () => { ipcRenderer.removeListener(channel, listener) }
+  },
   list: (input) => ipcRenderer.invoke('distribution:list', input),
   pickMedia: (input) => ipcRenderer.invoke('distribution:pickMedia', input),
   saveDraft: (input) => ipcRenderer.invoke('distribution:saveDraft', input),
@@ -77,6 +84,8 @@ const distributionAPI: DistributionAPI = {
   revealMedia: (input) => ipcRenderer.invoke('distribution:revealMedia', input),
   prepareWeb: (input) => ipcRenderer.invoke('distribution:prepareWeb', input),
   openWeb: (input) => ipcRenderer.invoke('distribution:openWeb', input),
+  checkWebVideoCreator: (input) => ipcRenderer.invoke('distribution:checkWebVideoCreator', input),
+  publishWebVideo: (input) => ipcRenderer.invoke('distribution:publishWebVideo', input),
   reveal: (input) => ipcRenderer.invoke('distribution:reveal', input),
   copy: (input) => ipcRenderer.invoke('distribution:copy', input),
   recordManual: (input) => ipcRenderer.invoke('distribution:recordManual', input),

@@ -14,8 +14,8 @@ export function isAllowedExternalProtocol(url: string): boolean {
 }
 
 function attachGuards(contents: WebContents): void {
-  contents.on('will-navigate', (event, url) => {
-    if (isBlockedProtocol(url)) event.preventDefault()
+  contents.on('will-navigate', (event) => {
+    if (isBlockedProtocol(event.url)) event.preventDefault()
   })
 
   // iframe 内的导航：抖音页面里的"打开 App"按钮通常在 iframe 中触发 deep link

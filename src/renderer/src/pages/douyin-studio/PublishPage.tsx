@@ -18,9 +18,14 @@ import {
   type DistributionJob,
   type DistributionMedia,
   type DistributionMediaKind,
-  type DistributionPlatform
+  type DistributionPlatform,
+  type WebVideoCreatorStatus
 } from '@shared/distribution'
-import type { DouyinPublishPreview } from '@shared/douyin-studio'
+import {
+  douyinPublishLimitation,
+  type DouyinPublishCapability,
+  type DouyinPublishPreview
+} from '@shared/douyin-studio'
 import { platformGuides, rulesCheckedOn } from '@shared/platform-guides'
 import type { PublishContext } from './DouyinStudioPage'
 import {
@@ -29,6 +34,7 @@ import {
   draftInput,
   freshDraft,
   platformMarks,
+  postingRoute,
   targetFor,
   updateTarget,
   validateTarget
@@ -41,13 +47,21 @@ import { useDistributionDrafts } from './useDistributionDrafts'
 
 type PlannedTarget = {
   platform: DistributionPlatform
-  mode: DistributionJob['mode']
+  detail: string
   problem: string
 }
 type JobActivity = Partial<Record<DistributionPlatform, string>>
+type LoginCheck = 'opening' | 'waiting' | 'checking' | WebVideoCreatorStatus
+
+function loginFeedback(check: LoginCheck): string {
+  if (check === 'opening') return '正在打开创作台…'
+  if (check === 'waiting') return '请在创作台完成登录，然后回到投稿页。'
+  if (check === 'checking') return '正在检查投稿入口…'
+  return check.ready ? '网页登录就绪' : check.message
+}
 
 export default function PublishPage(): React.JSX.Element {
-  const { brand, account, accountStatus, interactionLocked, onDistributionBusy } =
+  const { brand, account, interactionLocked, onDistributionBusy } =
     useOutletContext<PublishContext>()
   const api = window.api.distribution
   const brandId = brand.id
@@ -56,6 +70,9 @@ export default function PublishPage(): React.JSX.Element {
   const [media, setMedia] = useState<DistributionMedia[]>([])
   const [jobs, setJobs] = useState<DistributionJob[]>([])
   const [handoffs, setHandoffs] = useState<Record<string, DistributionHandoff>>({})
+  const [cliCapability, setCliCapability] = useState<DouyinPublishCapability>({
+    state: 'unverified'
+  })
   const [loaded, setLoaded] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
@@ -72,11 +89,15 @@ export default function PublishPage(): React.JSX.Element {
   } | null>(null)
   const [activity, setActivity] = useState<JobActivity>({})
   const [jobErrors, setJobErrors] = useState<Record<string, string>>({})
+  const [loginChecks, setLoginChecks] = useState<Partial<Record<DistributionPlatform, LoginCheck>>>({})
+  const returnFromLogin = useRef<DistributionPlatform | null>(null)
+  const pendingChecks = useRef(new Map<DistributionPlatform, Promise<WebVideoCreatorStatus>>())
   const [selected, setSelected] = useState<DistributionPlatform[]>(distributionPlatforms.slice())
   const lock = useRef(false)
   const accountRef = useRef(account)
   const mounted = useRef(false)
   const locked = busy || interactionLocked
+  const automatic = draft.kind === 'video'
   const draftScope = JSON.stringify([brandId, draft.id, draft.kind])
   const latest = jobs.filter(({ draftId }) => draftId === draft.id)
   const statusByPlatform = Object.fromEntries(
@@ -97,9 +118,16 @@ export default function PublishPage(): React.JSX.Element {
   }, [])
 
   const refresh = useCallback(async () => {
-    const data = await api.list({ brandId })
+    const [data, cli] = await Promise.all([
+      api.list({ brandId }),
+      window.api.douyinStudio
+        .forBrand(brandId)
+        .publishCapability()
+        .catch((): DouyinPublishCapability => ({ state: 'unverified' }))
+    ])
     if (!mounted.current) return
     initialize(data.drafts)
+    setCliCapability(cli)
     setMedia(data.media)
     setJobs([...data.jobs].sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
     setLoaded(true)
@@ -114,6 +142,12 @@ export default function PublishPage(): React.JSX.Element {
     }, 0)
     return () => window.clearTimeout(timer)
   }, [refresh])
+
+  useEffect(() => api.onJobUpdate(({ brandId: updatedBrand, job }) => {
+    if (updatedBrand === brandId) setJobs((previous) =>
+      [job, ...previous.filter(({ id }) => id !== job.id)].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    )
+  }), [api, brandId])
 
   function updateMedia(files: DistributionMedia[]): void {
     setMedia((previous) => {
@@ -242,33 +276,17 @@ export default function PublishPage(): React.JSX.Element {
   }
 
   function plan(platform: DistributionPlatform): PlannedTarget {
-    const target = targetFor(draft, platform, !!account)
     const oldJob = statusByPlatform[platform]
     let problem = validateTarget(draft, platform, media)
-    if (
-      !problem &&
-      !account &&
-      accountStatus === '正在检查授权' &&
-      targetFor(draft, platform).mode === 'douyin-cli'
-    ) {
-      problem = '正在读取抖音官方授权，可稍后继续这项'
-    }
     if (oldJob?.state === 'submitted') problem = '这份稿已在该平台登记或获受理，可新建稿件后再投稿'
-    if (oldJob?.state === 'unknown' || oldJob?.state === 'submitting')
+    if (oldJob?.state === 'unknown')
       problem = '须先在平台核对原任务，避免重复投稿'
-    if (
-      !problem &&
-      target.mode === 'douyin-cli' &&
-      [
-        ...[target.title ?? draft.title, target.body ?? draft.body]
-          .map((part) => part.trim())
-          .filter(Boolean)
-          .join('\n\n')
-      ].length > 1000
-    ) {
-      problem = '抖音 CLI 标题与正文合计最多 1000 字，请调整或改用网页'
+    if (oldJob?.state === 'submitting') problem = '正在处理当前稿件'
+    return {
+      platform,
+      detail: automatic ? '使用当前档案的创作台登录，自动上传并发布。' : postingRoute(draft, platform, cliCapability, !!account).detail,
+      problem
     }
-    return { platform, mode: target.mode ?? 'web', problem }
   }
 
   async function openJob(job: DistributionJob): Promise<void> {
@@ -278,7 +296,61 @@ export default function PublishPage(): React.JSX.Element {
     setJobError(job, '')
   }
 
+  async function publishVideoJob(job: DistributionJob): Promise<void> {
+    setJobError(job, '')
+    saveJob(await api.publishWebVideo({ brandId, jobId: job.id }))
+  }
+
+  const checkCreatorLogins = useCallback(async (platforms: readonly DistributionPlatform[] = distributionPlatforms): Promise<void> => {
+    setLoginChecks(previous => ({ ...previous, ...Object.fromEntries(platforms.map(id => [id, 'checking'])) }))
+    await Promise.all(platforms.map(async (platform) => {
+      let check = pendingChecks.current.get(platform)
+      if (!check) {
+        check = api.checkWebVideoCreator({ brandId, platform }).catch((failure): WebVideoCreatorStatus => ({
+          ready: false,
+          message: errorText(failure)
+        }))
+        pendingChecks.current.set(platform, check)
+      }
+      const status = await check
+      if (pendingChecks.current.get(platform) !== check) return
+      pendingChecks.current.delete(platform)
+      if (mounted.current) setLoginChecks((previous) => ({ ...previous, [platform]: status }))
+    }))
+  }, [api, brandId])
+
+  useEffect(() => {
+    const onFocus = (): void => {
+      const platform = returnFromLogin.current
+      if (!platform) return
+      returnFromLogin.current = null
+      void checkCreatorLogins([platform])
+    }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [checkCreatorLogins])
+
+  function openCreatorLogin(platform: DistributionPlatform): void {
+    void run(async () => {
+      pendingChecks.current.delete(platform)
+      returnFromLogin.current = platform
+      setLoginChecks(previous => ({ ...previous, [platform]: 'opening' }))
+      try {
+        await window.api.creatorAccounts.open({ brandId, platform, mode: 'account' })
+        if (mounted.current) setLoginChecks(previous => previous[platform] === 'opening'
+          ? { ...previous, [platform]: 'waiting' } : previous)
+      } catch (failure) {
+        if (returnFromLogin.current === platform) returnFromLogin.current = null
+        if (mounted.current) setLoginChecks(previous => ({
+          ...previous, [platform]: { ready: false, message: errorText(failure) }
+        }))
+      }
+    })
+  }
+
   async function inspectJob(job: DistributionJob): Promise<void> {
+    const limitation = douyinPublishLimitation(cliCapability)
+    if (limitation) throw new Error(limitation)
     const current = accountRef.current
     if (!current) throw new Error('请在当前行业档案扫码授权抖音，完成后继续核对。')
     const value = await api.previewDouyin({ brandId, jobId: job.id })
@@ -302,52 +374,48 @@ export default function PublishPage(): React.JSX.Element {
     const usable = plans.filter(({ problem }) => !problem)
     for (const item of plans) setTargetStatus(item.platform, item.problem)
     const current = working.current
-    const douyin = usable.find(({ platform }) => platform === 'douyin')
-    const availableTargets = distributionPlatforms.map(
-      (platform) => current.targets.find((item) => item.platform === platform) ?? { platform }
-    )
     const executionDraft = {
       ...current,
-      targets: availableTargets.map((target) =>
-        target.platform === 'douyin' && douyin ? { ...target, mode: douyin.mode } : target
+      targets: distributionPlatforms.map(
+        (platform) => current.targets.find((item) => item.platform === platform) ?? { platform }
       )
     }
     await persist(current)
-    let cli: DistributionJob | undefined
-    try {
-      await Promise.all(
-        usable.map(async ({ platform }) => {
-          let queued: DistributionJob | undefined
-          try {
-            const [job] = await api.enqueue({
-              brandId,
-              draft: executionDraft,
-              platforms: [platform]
-            })
-            if (!job) throw new Error('未生成该平台任务，请重试。')
-            queued = job
-            saveJob(job)
-            if (['submitted', 'unknown', 'submitting'].includes(job.state)) return
-            if (job.mode === 'web') await openJob(job)
-            else cli = job
-          } catch (failure) {
-            if (queued) setJobError(queued, errorText(failure))
-            else setTargetStatus(platform, errorText(failure))
-          }
-        })
-      )
-    } finally {
-      // The queue stores its execution snapshot. Keep the chosen mode on the editable draft.
-      if (JSON.stringify(executionDraft.targets) !== JSON.stringify(current.targets))
-        await persist(current)
-    }
-    if (cli) {
+    const queuedJobs = (await Promise.all(
+      usable.map(async ({ platform }): Promise<DistributionJob | undefined> => {
+        try {
+          const [job] = await api.enqueue({
+            brandId,
+            draft: executionDraft,
+            platforms: [platform],
+            ...(platform === 'douyin' ? { douyinMode: 'web' } : {})
+          })
+          if (!job) throw new Error('未生成该平台任务，请重试。')
+          saveJob(job)
+          return ['submitted', 'unknown', 'submitting'].includes(job.state) ? undefined : job
+        } catch (failure) {
+          setTargetStatus(platform, errorText(failure))
+          return undefined
+        }
+      })
+    )).filter((job) => job !== undefined)
+
+    async function process(job: DistributionJob): Promise<void> {
       try {
-        await inspectJob(cli)
+        if (current.kind === 'video') await publishVideoJob(job)
+        else await openJob(job)
       } catch (failure) {
-        setJobError(cli, errorText(failure))
+        setJobError(job, errorText(failure))
       }
     }
+    if (current.kind === 'video') {
+      // Limit simultaneous large uploads while a slow platform leaves the other slot available.
+      const pending = queuedJobs.values()
+      const processPending = async (): Promise<void> => {
+        for (const job of pending) await process(job)
+      }
+      await Promise.all([processPending(), processPending()])
+    } else await Promise.all(queuedJobs.map(process))
     await refresh().catch((failure) => {
       if (mounted.current) setError(errorText(failure))
     })
@@ -356,7 +424,8 @@ export default function PublishPage(): React.JSX.Element {
   function retry(job: DistributionJob): void {
     void run(async () => {
       try {
-        if (job.mode === 'web') await openJob(job)
+        if (job.mode === 'web' && job.browserPublish) await publishVideoJob(job)
+        else if (job.mode === 'web') await openJob(job)
         else await inspectJob(job)
       } catch (failure) {
         setJobError(job, errorText(failure))
@@ -367,17 +436,27 @@ export default function PublishPage(): React.JSX.Element {
 
   const shownPlans = (confirmTargets ?? []).map(plan)
   const allPlans = distributionPlatforms.map(plan)
-  const direct = allPlans.filter(({ mode }) => mode === 'douyin-cli')
-  const web = allPlans.filter(({ mode }) => mode === 'web')
+  const selectedPlans = allPlans.filter(({ platform }) => selected.includes(platform))
+  const readyCount = selectedPlans.filter(({ problem }) => !problem).length
 
-  function renderTarget({ platform, mode }: PlannedTarget): React.JSX.Element {
+  function requestPosting(platforms: DistributionPlatform[]): void {
+    const plans = allPlans.filter(({ platform }) => platforms.includes(platform))
+    if (automatic) setConfirmTargets(platforms)
+    else void run(() => start(plans))
+  }
+
+  function renderTarget({ platform, detail, problem }: PlannedTarget): React.JSX.Element {
     const name = platformGuides[platform].name
     const job = statusByPlatform[platform]
-    const status = describeJob(job)
-    const official = mode === 'douyin-cli'
+    const status = automatic && job?.state === 'handed_off'
+      ? { text: '待自动发布', tone: 'blue' }
+      : describeJob(job)
     const complete = job?.state === 'submitted'
+    const issue = activity[platform] || (!complete && job?.state !== 'submitting' ? problem : '')
+    const check = automatic ? loginChecks[platform] : undefined
+    const login = typeof check === 'object' ? check : undefined
     return (
-      <article key={platform} className={`dys-target ${official ? 'dys-target-official' : ''}`}>
+      <article key={platform} className={`dys-target ${automatic ? 'dys-target-official' : ''}`}>
         <input
           type="checkbox"
           aria-label={`本批选择${name}`}
@@ -390,10 +469,7 @@ export default function PublishPage(): React.JSX.Element {
             {platformMarks[platform]}
           </span>
           <div className="min-w-0">
-            <strong className="dys-truncate">
-              {name}
-              {platform === 'douyin' ? ` · ${draft.kind === 'video' ? '视频' : '图集'}` : ''}
-            </strong>
+            <strong className="dys-truncate">{name}</strong>
             {brand.labels[platform] && (
               <span className="dys-muted dys-truncate" title={brand.labels[platform]}>
                 {brand.labels[platform]}
@@ -404,19 +480,15 @@ export default function PublishPage(): React.JSX.Element {
         <div className="dys-target-summary">
           <div className="dys-inline">
             <span className={`dys-publish-chip ${status.tone}`}>{status.text}</span>
-            {official && <span className="dys-publish-chip green">{accountStatus}</span>}
+            {login && <span className={`dys-publish-chip ${login.ready ? 'green' : 'amber'}`}>
+              {login.ready ? '网页登录就绪' : '需检查创作台'}
+            </span>}
           </div>
           <p
-            className={activity[platform] ? 'dys-error' : 'dys-muted'}
+            className={issue ? 'dys-error' : 'dys-muted'}
             aria-live={activity[platform] ? 'polite' : undefined}
           >
-            {activity[platform] ||
-              job?.message ||
-              (official
-                ? '核对授权账号、文案和可见范围后提交'
-                : platform === 'douyin' && draft.kind === 'video' && !account
-                  ? '抖音 CLI 未取得当前授权，可继续使用创作台'
-                  : '打开当前行业的创作台，上传后本人登记')}
+            {issue || (job && (complete || job.state === 'failed' || job.state === 'submitting') ? job.message : login?.message || detail)}
           </p>
         </div>
         <div className="dys-target-actions">
@@ -428,7 +500,12 @@ export default function PublishPage(): React.JSX.Element {
           >
             设置
           </Button>
-          {job?.mode === 'web' && job.state === 'handed_off' && (
+          {automatic && (
+            <Button size="sm" variant="outline" disabled={locked} onClick={() => openCreatorLogin(platform)}>
+              登录创作台
+            </Button>
+          )}
+          {!automatic && job?.mode === 'web' && job.state === 'handed_off' && (
             <Button size="sm" variant="outline" disabled={locked} onClick={() => setRecording(job)}>
               本人登记
             </Button>
@@ -436,11 +513,11 @@ export default function PublishPage(): React.JSX.Element {
           {!complete && (!job || !['unknown', 'submitting'].includes(job.state)) && (
             <Button
               size="sm"
-              variant={official ? 'default' : 'outline'}
-              disabled={locked}
-              onClick={() => setConfirmTargets([platform])}
+              variant={automatic ? 'default' : 'outline'}
+              disabled={locked || !!problem}
+              onClick={() => requestPosting([platform])}
             >
-              {official ? '核对并提交' : job?.state === 'handed_off' ? '再打开' : '打开创作台'}
+              {automatic ? '自动发布' : job?.state === 'handed_off' ? '再打开' : '打开创作台'}
             </Button>
           )}
         </div>
@@ -534,10 +611,26 @@ export default function PublishPage(): React.JSX.Element {
               <h2>目标平台与投稿方式</h2>
               <span className="dys-publish-chip blue">已选 {selected.length} 平台</span>
             </div>
-            <Button size="sm" variant="outline" disabled={locked} onClick={() => void run(refresh)}>
-              检查素材与队列
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={locked}
+              onClick={() => void run(automatic ? checkCreatorLogins : refresh)}
+            >
+              {automatic ? (Object.values(loginChecks).includes('checking') ? '正在检查登录…' : '检查平台登录') : '检查素材与队列'}
             </Button>
           </div>
+          {automatic && Object.keys(loginChecks).length > 0 && (
+            <div className="dys-login-results" role="status" aria-label="平台登录检查" aria-live="polite">
+              {distributionPlatforms.map(platform => {
+                const check = loginChecks[platform]
+                return check && <p key={platform}>
+                  <strong>{platformGuides[platform].name}</strong>
+                  <span>{loginFeedback(check)}</span>
+                </p>
+              })}
+            </div>
+          )}
           <div className="dys-between">
             <Button
               size="sm"
@@ -554,31 +647,19 @@ export default function PublishPage(): React.JSX.Element {
             </Button>
             <Button
               size="sm"
-              disabled={locked || !selected.length}
-              onClick={() => setConfirmTargets(selected)}
+              disabled={locked || !readyCount}
+              onClick={() => requestPosting(selected)}
             >
-              开始本批投稿（{selected.length} 平台）
+              {automatic ? '一键发布' : '打开所选创作台'}（{readyCount}）
             </Button>
           </div>
-          {direct.length > 0 && (
-            <section className="dys-stack">
-              <div className="dys-between dys-target-group">
-                <h3>官方直投 · 核对后提交</h3>
-                <span className="dys-muted">仅抖音视频</span>
-              </div>
-              {direct.map(renderTarget)}
-            </section>
-          )}
           <section className="dys-stack">
-            <div className="dys-between dys-target-group is-web">
-              <h3>创作台投稿 · 在平台完成</h3>
-              <span className="dys-muted">网页打开后由本人发布</span>
+            <div className={`dys-between dys-target-group ${automatic ? '' : 'is-web'}`}>
+              <h3>{automatic ? '视频自动发布' : '图文创作台投稿'}</h3>
+              <span className="dys-muted">{automatic ? '首次点「登录创作台」，以后在本机复用' : '在创作台上传并发布'}</span>
             </div>
-            {web.map(renderTarget)}
+            {allPlans.map(renderTarget)}
           </section>
-          <p className="dys-publish-legend">
-            打开网页后仍需在平台发布。进度以对应平台回执或本人登记为准。
-          </p>
           <details className="dys-publish-details">
             <summary>五平台投稿规则与官方来源</summary>
             <p className="dys-muted">
@@ -665,7 +746,7 @@ export default function PublishPage(): React.JSX.Element {
               <div className="dys-inline">
                 {['queued', 'handed_off', 'failed'].includes(job.state) && (
                   <Button size="sm" variant="outline" disabled={locked} onClick={() => retry(job)}>
-                    {job.mode === 'web' ? '继续打开创作台' : '重新核对抖音'}
+                    {job.browserPublish ? '重试自动发布' : job.mode === 'web' ? '继续打开创作台' : '重新核对抖音'}
                   </Button>
                 )}
                 {job.state === 'unknown' && (
@@ -824,19 +905,16 @@ export default function PublishPage(): React.JSX.Element {
         >
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>
-                {confirmTargets.length > 1 ? '确认开始本批投稿' : '确认开始这项投稿'}
-              </DialogTitle>
+              <DialogTitle>确认发布到 {shownPlans.filter(({ problem }) => !problem).length} 个平台</DialogTitle>
               <DialogDescription>
-                为选中的平台准备材料，并打开各网页创作台。可能打开多个窗口。抖音官方提交会另行核对确认。
+                工具箱会用「{brand.name}」档案已登录的账号上传成片、填好文案并提交。可见范围使用各创作台当前设置。
               </DialogDescription>
             </DialogHeader>
             <ul className="dys-stack">
-              {shownPlans.map(({ platform, mode, problem }) => (
+              {shownPlans.map(({ platform, problem }) => (
                 <li key={platform}>
                   <strong>{platformGuides[platform].name}</strong> {' · '}
-                  {problem ||
-                    (mode === 'web' ? '准备材料并打开创作台' : '生成抖音预览，等待单独确认')}
+                  {problem || targetFor(draft, platform).title || draft.title}
                 </li>
               ))}
             </ul>
@@ -854,7 +932,7 @@ export default function PublishPage(): React.JSX.Element {
                 disabled={locked || shownPlans.every(({ problem }) => !!problem)}
                 onClick={() => void run(() => start(shownPlans))}
               >
-                确认准备所选平台
+                确认发布
               </Button>
             </DialogFooter>
           </DialogContent>

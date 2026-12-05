@@ -1,8 +1,11 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
+import { promisify } from 'node:util'
+import { douyinPublishLimitation, type DouyinPublishCapability } from '../../../shared/douyin-studio'
 
 type JsonObject = Record<string, unknown>
+const execute = promisify(execFile)
 
 export function record(value: unknown): JsonObject {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
@@ -68,6 +71,40 @@ export function officialCliPath(): string | null {
 export function cliInstalled(): boolean {
   const path = officialCliPath()
   return !!path && existsSync(path)
+}
+
+export function parseVideoPublishHelp(versionOutput: string, help: string): DouyinPublishCapability {
+  const version = /^douyin-open-cli version ([0-9]+(?:\.[0-9]+){2}(?:[-+][\w.+-]+)?)$/.exec(
+    versionOutput.trim()
+  )?.[1]
+  const heading = /^Available Commands:[ \t]*\r?\n/m.exec(help)
+  if (!version || !heading) return { state: 'unverified', version }
+  const [commandList] = help.slice(heading.index + heading[0].length).split(/\r?\n[ \t]*\r?\n/, 1)
+  const names = commandList.split(/\r?\n/).map((line) => /^[ \t]+(\S+)[ \t]+/.exec(line)?.[1])
+  return {
+    state: names.includes('upload') && names.includes('publish') ? 'available' : 'unsupported',
+    version
+  }
+}
+
+export async function cliVideoPublishCapability(): Promise<DouyinPublishCapability> {
+  const path = officialCliPath()
+  if (!path || !existsSync(path)) return { state: 'not-installed' }
+  const options = { windowsHide: true, timeout: 5_000, maxBuffer: 16_384, encoding: 'utf8' as const }
+  try {
+    const [version, help] = await Promise.all([
+      execute(path, ['--version'], options),
+      execute(path, ['video', '--help'], options)
+    ])
+    return parseVideoPublishHelp(version.stdout, help.stdout)
+  } catch {
+    return { state: 'unverified' }
+  }
+}
+
+export async function assertCliVideoPublishAvailable(): Promise<void> {
+  const limitation = douyinPublishLimitation(await cliVideoPublishCapability())
+  if (limitation) throw new OfficialCliError(`${limitation} 请在抖音创作台网页上传并发布。`, true)
 }
 
 export const verifiedScopedCliVersions = ['1.0.6', '1.0.12'] as const

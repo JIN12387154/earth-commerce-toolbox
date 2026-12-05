@@ -16,7 +16,7 @@ import type {
   DistributionMedia,
   DistributionTarget
 } from '@shared/distribution'
-import type { DouyinPublishPreview, DouyinVisibility } from '@shared/douyin-studio'
+import type { DouyinPublishPreview } from '@shared/douyin-studio'
 import { platformGuides } from '@shared/platform-guides'
 import { visibilityNames } from './distribution-form'
 import { MediaList } from './PublishMaterials'
@@ -49,8 +49,6 @@ export function PlatformDraftDialog({
   )
   const cover = media.find(({ id }) => id === visibleCoverId)
   const availableImages = media.filter(({ kind }) => kind === 'image')
-  const isDouyinVideo = target.platform === 'douyin' && draft.kind === 'video'
-  const canUseCli = isDouyinVideo && !visibleCoverId
   const platform = platformGuides[target.platform].name
 
   async function addFiles(kind: 'video' | 'image', coverOnly = false): Promise<void> {
@@ -58,7 +56,7 @@ export function PlatformDraftDialog({
     if (!files?.length) return
     setTarget((previous) =>
       coverOnly
-        ? { ...previous, coverId: files[0].id, mode: 'web' }
+        ? { ...previous, coverId: files[0].id }
         : {
             ...previous,
             mediaIds:
@@ -211,49 +209,18 @@ export function PlatformDraftDialog({
           {cover && !cover.available && (
             <MediaList brandId={brandId} assets={[cover]} busy={busy} locate={locate} />
           )}
-          {isDouyinVideo && (
-            <div className="dys-inline">
-              <label className="dys-form-field">
-                <strong>投稿方式</strong>
-                <select
-                  className="dys-select"
-                  disabled={busy || !canUseCli}
-                  value={canUseCli ? (target.mode ?? 'web') : 'web'}
-                  onChange={(event) =>
-                    setTarget({
-                      ...target,
-                      mode: event.target.value === 'douyin-cli' ? 'douyin-cli' : 'web'
-                    })
-                  }
-                >
-                  <option value="web">创作台网页</option>
-                  <option value="douyin-cli">抖音官方 CLI</option>
-                </select>
-              </label>
-              {canUseCli && target.mode === 'douyin-cli' && (
-                <label className="dys-form-field">
-                  <strong>可见范围</strong>
-                  <select
-                    className="dys-select"
-                    disabled={busy}
-                    value={target.visibility ?? 1}
-                    onChange={(event) =>
-                      setTarget({
-                        ...target,
-                        visibility: Number(event.target.value) as DouyinVisibility
-                      })
-                    }
-                  >
-                    <option value={1}>仅自己</option>
-                    <option value={0}>公开</option>
-                    <option value={2}>好友</option>
-                  </select>
-                </label>
-              )}
-              {!canUseCli && (
-                <p className="dys-muted">已使用自选封面，请在创作台上传封面并确认可见范围。</p>
-              )}
-            </div>
+          {target.platform === 'bilibili' && draft.kind === 'video' && (
+            <label className="dys-form-field">
+              <strong>B站分区</strong>
+              <Input
+                value={target.bilibiliCategory ?? ''}
+                onChange={(event) => setTarget({ ...target, bilibiliCategory: event.target.value || undefined })}
+                disabled={busy}
+                maxLength={80}
+                placeholder="使用创作台默认分区"
+              />
+              <span className="dys-muted">指定分区时，按创作台名称填写。两级分区用斜杠连接，如「知识/科学科普」。</span>
+            </label>
           )}
         </div>
         <DialogFooter>
@@ -263,7 +230,7 @@ export function PlatformDraftDialog({
           <Button
             size="sm"
             disabled={busy}
-            onClick={() => save(canUseCli ? target : { ...target, mode: 'web' })}
+            onClick={() => save(target)}
           >
             保存平台设置
           </Button>

@@ -18,6 +18,7 @@ import {
   distributionImagePresets,
   distributionPlatforms,
   type DistributionDraftInput,
+  type DistributionJob,
   type DistributionMedia
 } from '../../../shared/distribution'
 import type { DouyinPublisher } from '../douyin-studio/publish'
@@ -576,6 +577,24 @@ describe('distribution queue', () => {
     }
   })
 
+  it('keeps the preferred CLI mode and cover when this Douyin task needs the web creator page', async () => {
+    const { media: video } = await fixture('douyin-video.mp4', 'video')
+    const { media: cover } = await fixture('douyin-cover.jpg')
+    const draft: DistributionDraftInput = {
+      id: 'douyin-web-fallback',
+      kind: 'video',
+      title: '自选封面的视频',
+      body: '',
+      mediaIds: [video.id],
+      targets: [{ platform: 'douyin', mode: 'douyin-cli', coverId: cover.id }]
+    }
+    const [job] = queue.enqueue('owner', draft, ['douyin'], 'web')
+    expect(job).toMatchObject({ mode: 'web', coverId: cover.id, state: 'queued' })
+    expect((await queue.list('owner')).drafts[0].targets[0]).toMatchObject(draft.targets[0])
+    expect(queue.enqueue('owner', draft, ['douyin'], 'web')[0].id).toBe(job.id)
+    expect(queue.webOpened('owner', job.id)).toMatchObject({ state: 'handed_off' })
+  })
+
   it('reports moved files, rebinds the original media ID and preserves a completed material copy', async () => {
     const { path, media } = await fixture('first.jpg')
     const renamed = join(temp, 'renamed.jpg')
@@ -682,6 +701,47 @@ describe('distribution queue', () => {
     expect((await first).receipt).toMatchObject({ source: 'platform', workId: '123' })
     expect((await queue.submitDouyin('owner', job.id, 'ticket', cli)).state).toBe('submitted')
     expect(publisher.submit).toHaveBeenCalledTimes(1)
+  })
+
+  it('publishes a web video once using the current file instead of a previous handoff copy', async () => {
+    const initial = await fixture('first-clip.mp4', 'video')
+    const draft: DistributionDraftInput = {
+      id: 'browser-publish',
+      kind: 'video',
+      title: '当前稿件',
+      body: '正文 #教程',
+      mediaIds: [initial.media.id],
+      targets: [{ platform: 'bilibili', bilibiliCategory: '知识/科学科普' }]
+    }
+    const [job] = queue.enqueue('owner', draft)
+    const previousHandoff = await queue.prepareWeb('owner', job.id)
+    queue.webOpened('owner', job.id)
+    const replacement = join(temp, 'updated.mp4')
+    await rename(initial.path, replacement)
+    await writeFile(replacement, 'updated materials')
+    await queue.addLocal('owner', [replacement], 'video', initial.media.id)
+    const notify = vi.fn()
+    let began!: () => void
+    let release!: () => void
+    const started = new Promise<void>((resolve) => { began = resolve })
+    const finished = new Promise<void>((resolve) => { release = resolve })
+    const publisher = vi.fn(async (input: { mediaPaths: string[]; job: DistributionJob }, progress: (message: string) => void) => {
+      progress('测试发布进度')
+      began()
+      await finished
+      expect(input.mediaPaths).not.toEqual(previousHandoff.mediaPaths)
+      expect(await readFile(input.mediaPaths[0], 'utf8')).toBe('updated materials')
+      expect(input.job.bilibiliCategory).toBe('知识/科学科普')
+      return { state: 'submitted' as const, message: '已受理', workId: 'BVTest' }
+    })
+    const publishing = queue.publishWebVideo('owner', job.id, publisher, notify)
+    await started
+    expect(await queue.publishWebVideo('owner', job.id, publisher, notify)).toMatchObject({ state: 'submitting' })
+    release()
+    expect(await publishing).toMatchObject({ state: 'submitted', browserPublish: true, receipt: { source: 'platform', workId: 'BVTest' } })
+    expect(await queue.publishWebVideo('owner', job.id, publisher, notify)).toMatchObject({ state: 'submitted' })
+    expect(publisher).toHaveBeenCalledTimes(1)
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ state: 'submitting', message: '测试发布进度' }))
   })
 
   it('recovers interrupted submits as unknown and preserves the prior task on repeat enqueue', async () => {

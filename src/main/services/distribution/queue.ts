@@ -14,6 +14,7 @@ import type {
 import { distributionImagePresets } from '../../../shared/distribution'
 import type { DouyinPublishPreview } from '../../../shared/douyin-studio'
 import type { DouyinPublisher } from '../douyin-studio/publish'
+import type { WebVideoPublisher } from './web-publish'
 import { DistributionCopies } from './copies'
 import { saveCovers } from './cover-studio'
 import { readCoverVideoMetadata, type CoverVideoMetadata } from './cover-video'
@@ -96,6 +97,7 @@ export class DistributionQueue {
     }
   >()
   private readonly handoffs = new Map<string, Promise<DistributionHandoff>>()
+  private readonly browserPublishes = new Set<string>()
   private readonly copies: DistributionCopies
   private readonly thumbnails = new Map<string, Promise<string | null>>()
   private thumbnailWork = Promise.resolve<string | null>(null)
@@ -150,7 +152,12 @@ export class DistributionQueue {
     })
   }
 
-  enqueue(brand: string, input: unknown, platforms?: unknown): DistributionJob[] {
+  enqueue(
+    brand: string,
+    input: unknown,
+    platforms?: unknown,
+    douyinMode?: unknown
+  ): DistributionJob[] {
     const draft = readDraft(input)
     if (
       platforms !== undefined &&
@@ -162,9 +169,20 @@ export class DistributionQueue {
       (target) => platforms === undefined || (platforms as unknown[]).includes(target.platform)
     )
     if (!targets.length) throw new Error('请至少选择一个投稿平台。')
+    if (
+      douyinMode !== undefined &&
+      (!targets.some(({ platform }) => platform === 'douyin') ||
+        (douyinMode !== 'web' && (douyinMode !== 'douyin-cli' || draft.kind !== 'video')))
+    )
+      throw new Error('抖音本次投稿方式无效。')
     return this.store.transaction(() => {
       validateDraft(this.store, brand, draft)
-      const jobs = targets.map((target) => jobFromDraft(draft, target))
+      const jobs = targets.map((target) =>
+        jobFromDraft(
+          draft,
+          target.platform === 'douyin' && douyinMode ? { ...target, mode: douyinMode } : target
+        )
+      )
       this.store.putDraft(brand, draft)
       return jobs.map((job) => jobView(this.store.queuedJob(brand, job)))
     })
@@ -314,11 +332,80 @@ export class DistributionQueue {
         return {
           ...job,
           state: 'handed_off',
-          message: '已打开该行业的官方创作台。请核对登录账号，上传本任务材料，再登记投稿结果。',
+          message: '已打开该行业的官方创作台。请核对网页登录账号，上传材料并在网页发布，完成后可登记结果。',
           updatedAt: now()
         }
       })
     )
+  }
+
+  async publishWebVideo(
+    brand: string,
+    id: string,
+    publisher: WebVideoPublisher,
+    notify: (job: DistributionJob) => void
+  ): Promise<DistributionJob> {
+    const job = this.store.job(brand, id)
+    if (job.kind !== 'video' || job.mode !== 'web') throw new Error('当前任务不能使用网页视频发布。')
+    if (['submitting', 'submitted', 'unknown'].includes(job.state)) return jobView(job)
+    const key = `${brand}/${job.platform}`
+    if (this.browserPublishes.has(key)) throw new Error('这个平台正在处理本档案的另一项投稿。')
+    this.browserPublishes.add(key)
+    try {
+      const copyCurrent = async (mediaId: string): Promise<string> => {
+        const media = await requireMedia(this.store.media(brand, mediaId))
+        return this.copies.path(await this.copies.get(brand, media))
+      }
+      const [video, coverPath] = await Promise.all([
+        copyCurrent(job.mediaIds[0]),
+        job.coverId ? copyCurrent(job.coverId) : Promise.resolve(null)
+      ])
+      let claimed = false
+      const started = this.store.updateJob(brand, id, (previous) => {
+        if (['submitting', 'submitted', 'unknown'].includes(previous.state)) return previous
+        claimed = true
+        return {
+          ...previous,
+          state: 'submitting',
+          browserPublish: true,
+          message: '正在进入创作台并检查网页登录。',
+          receipt: undefined,
+          ownerPid: process.pid,
+          updatedAt: now()
+        }
+      })
+      if (!claimed) return jobView(started)
+      const update = (message: string): void => {
+        const next = this.store.updateJob(brand, id, (previous) => ({
+          ...previous,
+          message,
+          updatedAt: now()
+        }))
+        notify(jobView(next))
+      }
+      notify(jobView(started))
+      const result = await publisher({ job: jobView(job), mediaPaths: [video], coverPath }, update).catch(() => ({
+        state: 'unknown' as const,
+        message: '网页发布意外中断。请先到作品列表核对。'
+      }))
+      const finished = jobView(this.store.updateJob(brand, id, (previous) => ({
+        ...previous,
+        state: result.state,
+        message: result.message,
+        ownerPid: undefined,
+        receipt: result.state === 'submitted' ? {
+          source: 'platform',
+          message: result.message,
+          ...('workId' in result && result.workId ? { workId: result.workId } : {}),
+          recordedAt: now()
+        } : undefined,
+        updatedAt: now()
+      })))
+      notify(finished)
+      return finished
+    } finally {
+      this.browserPublishes.delete(key)
+    }
   }
 
   recordManual(brand: string, id: string, input: Record<string, unknown>): DistributionJob {
@@ -461,7 +548,7 @@ export class DistributionQueue {
 
   private assertWebCanOpen(job: StoredJob): void {
     if (job.mode !== 'web') throw new Error('这条任务使用抖音官方 CLI。')
-    if (job.state === 'unknown' || job.state === 'submitted')
+    if (job.state === 'unknown' || job.state === 'submitted' || job.state === 'submitting')
       throw new Error('请在该账号的官方作品列表核对，避免重复投稿。')
   }
 

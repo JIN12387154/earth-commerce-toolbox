@@ -1,15 +1,22 @@
-import { BrowserWindow, session, type WebPreferences } from 'electron'
+import { BrowserWindow, Menu, session, type WebContents, type WebPreferences } from 'electron'
 import type { CreatorBrand, CreatorPageInput, PlatformId } from '../../../shared/creator-accounts'
 import { getCreatorAccounts } from './index'
 import {
   allowedCreatorNavigation,
+  allowCreatorLoginStorage,
   creatorPage,
   creatorPartition,
-  creatorPlatformName
+  creatorPlatformName,
+  isCreatorLoginAddress
 } from './pages'
 
 const windows = new Map<string, { window: BrowserWindow; ready: Promise<void> }>()
 const hardenedPartitions = new Set<string>()
+const redirectedToLogin = new WeakSet<WebContents>()
+
+export function creatorNeedsLogin(contents: WebContents): boolean {
+  return redirectedToLogin.has(contents)
+}
 
 export function showCreatorBrand(brandId: string): void {
   for (const [key, { window }] of windows) {
@@ -30,25 +37,99 @@ function titleFor(brand: CreatorBrand, platform: PlatformId): string {
   return [brand.name, creatorPlatformName(platform), label].filter(Boolean).join(' · ')
 }
 
+function creatorWindowKey(
+  brandId: string,
+  platform: PlatformId,
+  mode: CreatorPageInput['mode'],
+  kind?: CreatorPageInput['kind'],
+  jobId?: string
+): string {
+  return `${brandId}/${platform}/${mode}/${mode === 'publish' ? (kind ?? 'video') : ''}/${jobId ?? ''}`
+}
+
+async function currentLoginPage(window: BrowserWindow, platform: PlatformId): Promise<boolean> {
+  if (window.isDestroyed() || !window.isVisible()) return false
+  const contents = window.webContents
+  if (contents.isLoadingMainFrame()) return true
+  const url = contents.getURL()
+  if (!allowedCreatorNavigation(platform, url)) return false
+  const address = new URL(url)
+  if (/\/(login(?:\.html)?|signin|passport)(\/|$)/i.test(address.pathname) ||
+    address.hostname === 'open.weixin.qq.com' ||
+    address.hostname === 'sso.douyin.com' || address.hostname === 'passport.douyin.com') return true
+  return contents.executeJavaScript(
+    `(() => /扫码登录|我是创作者|登录视频号助手|二维码.{0,8}(?:失效|过期)/.test((document.body?.innerText ?? '').slice(0, 4000)))()`
+  ).then((login: unknown) => login === true).catch(() => false)
+}
+
+function enableLoginCommands(window: BrowserWindow, platform: PlatformId, owner?: BrowserWindow | null): void {
+  if (process.platform === 'darwin' || (platform !== 'douyin' && platform !== 'weixin')) return
+  const contents = window.webContents
+  const workbench = creatorPage(platform, 'account')
+  window.setMenu(Menu.buildFromTemplate([
+    {
+      label: '刷新当前页',
+      accelerator: 'F5',
+      click: () => { if (!contents.isDestroyed()) contents.reloadIgnoringCache() }
+    },
+    {
+      label: '打开工作台',
+      click: () => {
+        if (contents.isDestroyed()) return
+        // Let the official page resume the current session using its normal login redirects.
+        void contents.loadURL(workbench).catch(() => undefined)
+      }
+    },
+    ...(owner ? [{
+      label: '返回投稿并检查',
+      click: () => {
+        if (owner.isDestroyed()) return
+        window.hide()
+        if (owner.isMinimized()) owner.restore()
+        owner.show()
+        owner.focus()
+      }
+    }] : [])
+  ]))
+  window.setAutoHideMenuBar(false)
+  window.setMenuBarVisibility(true)
+}
+
+async function reloadExpiredDouyinLogin(window: BrowserWindow): Promise<void> {
+  if (!(await currentLoginPage(window, 'douyin')) || window.isDestroyed()) return
+  const contents = window.webContents
+  const url = contents.getURL()
+  if (!allowedCreatorNavigation('douyin', url)) return
+  const expired = await contents.executeJavaScript(
+    `(() => /二维码.{0,8}(?:失效|过期)|系统繁忙.{0,16}刷新页面/.test((document.body?.innerText ?? '').slice(0, 4000)))()`
+  ).catch(() => false)
+  if (expired === true && !contents.isDestroyed() && contents.getURL() === url) contents.reloadIgnoringCache()
+}
+
 function protectWindow(
   window: BrowserWindow,
   platform: PlatformId,
   webPreferences: WebPreferences,
   isActive: () => boolean
 ): void {
-  const blockNavigation = (event: Electron.Event, url: string): void => {
-    if (!allowedCreatorNavigation(platform, url)) event.preventDefault()
+  const blockNavigation = (event: Electron.Event & { url: string }): void => {
+    if (!allowedCreatorNavigation(platform, event.url)) event.preventDefault()
   }
   window.on('page-title-updated', (event) => event.preventDefault())
   window.webContents.on('will-navigate', blockNavigation)
-  window.webContents.on('will-redirect', (event, url, _sameDocument, isMainFrame) => {
-    if (isMainFrame) blockNavigation(event, url)
+  window.webContents.on('will-redirect', (event) => {
+    if (event.isMainFrame) blockNavigation(event)
   })
   window.webContents.on('will-attach-webview', (event) => event.preventDefault())
   const canOpenPopup = (): boolean => !window.isDestroyed() && window.isVisible() && isActive()
   window.webContents.setWindowOpenHandler(({ url }) => {
     // Keep official links and OAuth popups in the creator session.
-    if (!canOpenPopup() || !allowedCreatorNavigation(platform, url)) return { action: 'deny' }
+    const blank = (url === '' || url === 'about:blank') &&
+      (platform === 'douyin' || platform === 'weixin') &&
+      allowedCreatorNavigation(platform, window.webContents.getURL())
+    if (!canOpenPopup() || (!blank && !allowedCreatorNavigation(platform, url))) {
+      return { action: 'deny' }
+    }
     return {
       action: 'allow',
       overrideBrowserWindowOptions: { title: window.getTitle(), show: false, webPreferences }
@@ -77,11 +158,18 @@ function protectWindow(
 function loadCreatorWindow(
   window: BrowserWindow,
   platform: PlatformId,
-  url: string
+  url: string,
+  checkUploadSession = false
 ): Promise<void> {
   const contents = window.webContents
   return new Promise((resolve, reject) => {
     let settled = false
+    const stopLoginRedirect = (event: Electron.Event & { isMainFrame: boolean; url: string }): void => {
+      if (!event.isMainFrame || !isCreatorLoginAddress(platform, event.url)) return
+      event.preventDefault()
+      redirectedToLogin.add(contents)
+      finish('请点「登录创作台」在工具箱内完成登录，再点「检查平台登录」。')
+    }
     const committed = (_event: Electron.Event, pageUrl: string, responseCode: number): void => {
       if (!allowedCreatorNavigation(platform, pageUrl)) return
       if ((responseCode >= 200 && responseCode < 300) || responseCode === 304) finish()
@@ -112,6 +200,10 @@ function loadCreatorWindow(
     // A creator site may keep loading third-party assets long after its main document opens.
     contents.on('did-navigate', committed)
     contents.on('did-fail-load', onFail)
+    if (checkUploadSession && (platform === 'douyin' || platform === 'weixin')) {
+      contents.on('will-redirect', stopLoginRedirect)
+      contents.on('will-navigate', stopLoginRedirect)
+    }
     window.once('closed', closed)
     void window.loadURL(url).catch((error: unknown) => {
       if ((error as NodeJS.ErrnoException).code !== 'ERR_ABORTED') failed()
@@ -119,31 +211,18 @@ function loadCreatorWindow(
   })
 }
 
-export async function openCreatorPage(
-  brand: CreatorBrand,
-  platform: PlatformId,
-  mode: CreatorPageInput['mode'],
-  kind?: CreatorPageInput['kind'],
-  jobId?: string
-): Promise<void> {
-  const key = `${brand.id}/${platform}/${mode}/${mode === 'publish' ? (kind ?? 'video') : ''}/${jobId ?? ''}`
-  const existing = windows.get(key)
-  if (existing && !existing.window.isDestroyed()) {
-    await existing.ready
-    const { window } = existing
-    if (window.isDestroyed()) throw new Error('官方创作窗口已关闭。')
-    window.setTitle(titleFor(brand, platform))
-    if (window.isMinimized()) window.restore()
-    window.show()
-    window.focus()
-    return
-  }
-
+function createCreatorWindow(brand: CreatorBrand, platform: PlatformId, background = false): BrowserWindow {
   const partition = creatorPartition(brand.id, platform)
   const creatorSession = session.fromPartition(partition)
   if (!hardenedPartitions.has(partition)) {
-    creatorSession.setPermissionCheckHandler(() => false)
-    creatorSession.setPermissionRequestHandler((_contents, _permission, decide) => decide(false))
+    creatorSession.setPermissionCheckHandler((contents, permission, origin, details) =>
+      !!contents && !contents.isDestroyed() &&
+      allowCreatorLoginStorage(platform, permission, contents.getURL(), origin, details.embeddingOrigin)
+    )
+    creatorSession.setPermissionRequestHandler((contents, permission, decide, details) =>
+      decide(!contents.isDestroyed() &&
+        allowCreatorLoginStorage(platform, permission, contents.getURL(), details.requestingUrl))
+    )
     hardenedPartitions.add(partition)
   }
   const webPreferences: WebPreferences = {
@@ -153,7 +232,9 @@ export async function openCreatorPage(
     contextIsolation: true,
     sandbox: true,
     webSecurity: true,
-    webviewTag: false
+    webviewTag: false,
+    // QR polling must keep running while the user is looking at their phone or another login window.
+    backgroundThrottling: !background && platform !== 'douyin' && platform !== 'weixin'
   }
   const window = new BrowserWindow({
     title: titleFor(brand, platform),
@@ -174,19 +255,82 @@ export async function openCreatorPage(
       return false
     }
   })
+  window.once('closed', () => {
+    void creatorSession.cookies.flushStore().catch(() => undefined)
+  })
+  return window
+}
+
+export async function openCreatorPage(
+  brand: CreatorBrand,
+  platform: PlatformId,
+  mode: CreatorPageInput['mode'],
+  kind?: CreatorPageInput['kind'],
+  jobId?: string,
+  owner?: BrowserWindow | null
+): Promise<void> {
+  const key = creatorWindowKey(brand.id, platform, mode, kind, jobId)
+  const existing = windows.get(key)
+  if (existing && !existing.window.isDestroyed()) {
+    await existing.ready
+    const { window } = existing
+    if (window.isDestroyed()) throw new Error('官方创作窗口已关闭。')
+    window.setTitle(titleFor(brand, platform))
+    if (window.isMinimized()) window.restore()
+    window.show()
+    window.focus()
+    if (mode === 'account' && platform === 'douyin') await reloadExpiredDouyinLogin(window)
+    return
+  }
+
+  const window = createCreatorWindow(brand, platform)
+  if (mode === 'account') {
+    enableLoginCommands(window, platform, owner)
+    window.setTitle(titleFor(brand, platform) + ' · 正在打开')
+    window.show()
+    window.focus()
+  }
   const ready = loadCreatorWindow(window, platform, creatorPage(platform, mode, kind))
   windows.set(key, { window, ready })
   window.once('closed', () => {
     if (windows.get(key)?.window === window) windows.delete(key)
-    void creatorSession.cookies.flushStore().catch(() => undefined)
   })
   try {
     await ready
     if (window.isDestroyed()) throw new Error('官方创作窗口已关闭。')
-    window.show()
-    window.focus()
+    if (mode === 'account') window.setTitle(titleFor(brand, platform))
+    else {
+      window.show()
+      window.focus()
+    }
   } catch (error) {
     if (!window.isDestroyed()) window.destroy()
+    throw error
+  }
+}
+
+export async function openCreatorPublishWindow(
+  brand: CreatorBrand,
+  platform: PlatformId,
+  signal: AbortSignal,
+  purpose: 'check' | 'publish' = 'publish'
+): Promise<BrowserWindow> {
+  signal.throwIfAborted()
+  const window = createCreatorWindow(brand, platform, true)
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  window.webContents.setAudioMuted(true)
+  const interrupt = (): void => {
+    if (!window.isDestroyed()) window.destroy()
+  }
+  signal.addEventListener('abort', interrupt, { once: true })
+  window.once('closed', () => signal.removeEventListener('abort', interrupt))
+  try {
+    await loadCreatorWindow(window, platform, creatorPage(platform, 'publish', 'video'), true)
+    signal.throwIfAborted()
+    if (purpose === 'publish') window.showInactive()
+    return window
+  } catch (error) {
+    interrupt()
     throw error
   }
 }

@@ -7,6 +7,24 @@ export interface DouyinAccount {
   expiresAt: string | null
 }
 
+export interface DouyinPublishCapability {
+  state: 'available' | 'unsupported' | 'unverified' | 'not-installed'
+  version?: string
+}
+
+export function douyinPublishLimitation(capability: DouyinPublishCapability): string {
+  switch (capability.state) {
+    case 'available':
+      return ''
+    case 'unsupported':
+      return `抖音 CLI${capability.version ? ` ${capability.version}` : ''} 缺少视频上传或发布命令。`
+    case 'not-installed':
+      return '本机尚未安装抖音 CLI。'
+    case 'unverified':
+      return '暂时无法核对抖音 CLI 的视频投稿能力。'
+  }
+}
+
 export interface DouyinLogin {
   status: 'pending' | 'success'
   qrImage?: string
@@ -85,6 +103,7 @@ export interface DouyinPublishResult {
 
 export interface DouyinStudioAPI {
   account(): Promise<DouyinAccount>
+  publishCapability(): Promise<DouyinPublishCapability>
   installCli(): Promise<void>
   openInstallGuide(): Promise<void>
   beginLogin(): Promise<DouyinLogin>

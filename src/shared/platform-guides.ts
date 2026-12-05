@@ -1,6 +1,6 @@
 import type { DistributionPlatform } from './distribution'
 
-export const rulesCheckedOn = '2026-12-04'
+export const rulesCheckedOn = '2026-12-05'
 
 interface PlatformGuide {
   name: string
@@ -13,11 +13,12 @@ interface PlatformGuide {
 export const platformGuides: Record<DistributionPlatform, PlatformGuide> = {
   douyin: {
     name: '抖音',
-    video: '在当前行业扫码授权，核对视频、账号和可见范围后确认提交。抖音受理后还会审核。',
+    video: '抖音官方 CLI 的投稿命令以已安装版本为准。通过创作台发布时，请登录网页，上传视频并确认账号和可见范围。',
     images: '图集走创作者中心。抖音图文开放接口文档注明每组最多 30 张、每张最大 20 MB。网页实际可选数量以当前账号为准。',
     cover: '竖版视频可先做 9:16，图集首图可先做 3:4。在发布预览中检查文字裁切。',
     sources: [
-      { label: '创建视频', url: 'https://open.douyin.com/platform/resource/docs/openapi/video-management/douyin/create/create-video' },
+      { label: '抖音开放 CLI 安装指南', url: 'https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/douyin-open-cli-installation-guide.md' },
+      { label: '创建视频', url: 'https://developer.open-douyin.com/docs/resource/zh-CN/dop/develop/openapi/video-management/douyin/create-video/video-create' },
       { label: '图文发布', url: 'https://open.douyin.com/platform/resource/docs/openapi/video-management/douyin/publish-img/publish/' }
     ]
   },

@@ -575,6 +575,22 @@
   background: color-mix(in srgb, var(--accent) 5%, var(--surface));
 }
 
+.dys-login-results {
+  display: grid;
+  gap: 5px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.dys-login-results p {
+  display: grid;
+  grid-template-columns: 4em minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .dys-target-identity {
   display: flex;
   align-items: center;

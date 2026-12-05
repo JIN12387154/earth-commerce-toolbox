@@ -53,6 +53,7 @@ interface Ticket {
 
 interface Options {
   run: OfficialCommand
+  assertAvailable: () => Promise<void>
   account: (withLabel?: boolean) => Promise<DouyinAccount>
   journalDir: () => string
   tempDir: () => string | Promise<string>
@@ -233,6 +234,7 @@ export class DouyinPublisher {
   }
 
   async preview(input: unknown): Promise<DouyinPublishPreview> {
+    await this.options.assertAvailable()
     const draft = record(input)
     const title = text(draft.title)
     const visibility = draft.visibility
@@ -290,6 +292,7 @@ export class DouyinPublisher {
     let result: DouyinPublishResult | undefined
     let retryable = false
     try {
+      await this.options.assertAvailable()
       const prior = await existingJob(job)
       if (prior.blocked) return prior.blocked
       if (prior.attempt !== ticket.attempt) return failed('上一次处理已结束，请重新预览并确认。')

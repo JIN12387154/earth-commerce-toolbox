@@ -331,7 +331,7 @@ function BrandStudio({
               </NavLink>
             ))}
           </nav>
-          <div className="dys-account">
+          {!publishing && <div className="dys-account">
             <span className={active ? 'dys-status dys-authorized' : 'dys-status'}>
               {active?.label ? `${active.label} · ` : '抖音 CLI · '}
               {publishContext.accountStatus}
@@ -371,7 +371,7 @@ function BrandStudio({
                 {readingAccount ? '连接中…' : '重新连接'}
               </Button>
             )}
-          </div>
+          </div>}
         </div>
       </header>
       <div className="dys-body">

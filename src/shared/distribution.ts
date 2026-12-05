@@ -35,6 +35,7 @@ export interface DistributionTarget {
   body?: string
   mediaIds?: string[]
   coverId?: string | null
+  bilibiliCategory?: string
   mode?: 'web' | 'douyin-cli'
   visibility?: DouyinVisibility
 }
@@ -79,10 +80,12 @@ export interface DistributionJob {
   body: string
   mediaIds: string[]
   coverId: string | null
+  bilibiliCategory?: string
   mode: 'web' | 'douyin-cli'
   visibility: DouyinVisibility
   state: DistributionJobState
   message: string
+  browserPublish?: boolean
   receipt?: DistributionReceipt
   createdAt: string
   updatedAt: string
@@ -96,7 +99,13 @@ export interface DistributionHandoff {
   copyPath: string
 }
 
+export interface WebVideoCreatorStatus {
+  ready: boolean
+  message: string
+}
+
 export interface DistributionAPI {
+  onJobUpdate(callback: (event: { brandId: string; job: DistributionJob }) => void): () => void
   /** Time starts at the first video PTS. Between PTS values use the following frame; at the end use the final frame. */
   coverSource(input: {
     brandId: string
@@ -135,6 +144,7 @@ export interface DistributionAPI {
     brandId: string
     draft: DistributionDraftInput
     platforms?: DistributionPlatform[]
+    douyinMode?: DistributionJob['mode']
   }): Promise<DistributionJob[]>
   generateImages(input: {
     brandId: string
@@ -151,6 +161,8 @@ export interface DistributionAPI {
   revealMedia(input: { brandId: string; mediaId: string }): Promise<void>
   prepareWeb(input: { brandId: string; jobId: string }): Promise<DistributionHandoff>
   openWeb(input: { brandId: string; jobId: string }): Promise<DistributionHandoff>
+  checkWebVideoCreator(input: { brandId: string; platform: DistributionPlatform }): Promise<WebVideoCreatorStatus>
+  publishWebVideo(input: { brandId: string; jobId: string }): Promise<DistributionJob>
   reveal(input: {
     brandId: string
     jobId: string

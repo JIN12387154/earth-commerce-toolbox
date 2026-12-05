@@ -1,15 +1,17 @@
 import { app, clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron'
 import { join } from 'node:path'
 import type { CreatorBrand } from '../../shared/creator-accounts'
-import type { DistributionAPI } from '../../shared/distribution'
+import { distributionPlatforms, type DistributionAPI, type DistributionPlatform } from '../../shared/distribution'
 import { createClientFor } from '../services/ai/providers'
 import { getCreatorAccounts } from '../services/creator-accounts'
+import { creatorOperationsSignal, trackCreatorOperation } from '../services/creator-accounts/cli-scope'
 import { openCreatorPage } from '../services/creator-accounts/windows'
 import { asId, asRecord, jobCaption, maxImages } from '../services/distribution/drafts'
 import { planCover } from '../services/distribution/cover-studio'
 import { mediaExtensions } from '../services/distribution/media'
 import { DistributionQueue } from '../services/distribution/queue'
 import { DistributionStore } from '../services/distribution/store'
+import { checkWebVideoCreator, publishWebVideo } from '../services/distribution/web-publish'
 import { ffmpegPath, ffprobePath } from '../utils/ffmpeg-path'
 import { withDouyinStudio } from './douyin-studio'
 import { requireMainWindow } from './main-window'
@@ -76,7 +78,7 @@ export function registerDistributionIpc(mainWindow: () => BrowserWindow | null):
 
   handle('saveDraft', (queue, _window, brand, input) => queue.saveDraft(brand.id, input.draft))
   handle('enqueue', (queue, _window, brand, input) =>
-    queue.enqueue(brand.id, input.draft, input.platforms)
+    queue.enqueue(brand.id, input.draft, input.platforms, input.douyinMode)
   )
   handle('generateImages', (queue, _window, brand, input) => queue.generateImages(brand.id, input))
   handle('thumbnail', (queue, _window, brand, input) => queue.thumbnail(brand.id, input))
@@ -97,6 +99,30 @@ export function registerDistributionIpc(mainWindow: () => BrowserWindow | null):
     queue.ensureWebOpening(brand.id, id)
     await openCreatorPage(brand, materials.job.platform, 'publish', materials.job.kind, id)
     return { ...materials, job: queue.webOpened(brand.id, id) }
+  })
+  handle('publishWebVideo', (queue, window, brand, input) =>
+    trackCreatorOperation(() => queue.publishWebVideo(
+      brand.id,
+      asId(input.jobId),
+      publishWebVideo(brand, creatorOperationsSignal),
+      (job) => {
+        if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+          window.webContents.send('distribution:job-update', { brandId: brand.id, job })
+        }
+      }
+    ))
+  )
+  handle('checkWebVideoCreator', (_queue, _window, brand, input) => {
+    const platform = input.platform as DistributionPlatform
+    if (!distributionPlatforms.includes(platform)) throw new Error('投稿平台无效。')
+    return trackCreatorOperation(async () => {
+      const result = await checkWebVideoCreator(brand, platform, creatorOperationsSignal)
+      const reason = result.ready ? 'ready' : /超时|30 秒/.test(result.message) ? 'timeout'
+        : /暂未出现上传入口/.test(result.message) ? 'upload-entry-missing'
+        : /验证/.test(result.message) ? 'verification' : /登录/.test(result.message) ? 'sign-in' : 'unavailable'
+      console.log('[CreatorLogin]', platform, reason)
+      return result
+    })
   })
   handle('reveal', async (queue, _window, brand, input) => {
     const material = await queue.prepareWeb(brand.id, asId(input.jobId))
@@ -123,14 +149,14 @@ export function registerDistributionIpc(mainWindow: () => BrowserWindow | null):
       const paths =
         field === 'mediaPaths' ? material.mediaPaths : [material.coverPath].filter(Boolean)
       if (!paths.length) throw new Error('这条任务没有这份材料。')
-      clipboard.writeText(
+      await clipboard.writeText(
         paths.length === 1 ? String(paths[0]) : paths.map((path) => `"${path}"`).join(' ')
       )
       return
     }
     if (field !== 'title' && field !== 'body' && field !== 'all') throw new Error('文案字段无效。')
     const job = queue.job(brand.id, id)
-    clipboard.writeText(field === 'all' ? jobCaption(job) : job[field])
+    await clipboard.writeText(field === 'all' ? jobCaption(job) : job[field])
   })
   handle('recordManual', (queue, _window, brand, input) =>
     queue.recordManual(brand.id, asId(input.jobId), input)

@@ -8,7 +8,11 @@ import {
   type DistributionPlatform,
   type DistributionTarget
 } from '../../../../shared/distribution'
-import type { DouyinVisibility } from '@shared/douyin-studio'
+import {
+  douyinPublishLimitation,
+  type DouyinPublishCapability,
+  type DouyinVisibility
+} from '../../../../shared/douyin-studio'
 
 export const visibilityNames: Record<DouyinVisibility, string> = {
   0: '公开',
@@ -42,22 +46,36 @@ export function freshDraft(kind: DistributionDraftInput['kind'] = 'video'): Dist
 
 export function targetFor(
   draft: DistributionDraftInput,
-  platform: DistributionPlatform,
-  authorized = true
+  platform: DistributionPlatform
 ): DistributionTarget {
   const target = draft.targets.find((item) => item.platform === platform) ?? { platform }
   return {
     ...target,
-    mode:
-      authorized &&
-      platform === 'douyin' &&
-      draft.kind === 'video' &&
-      !(target.coverId === undefined ? draft.coverId : target.coverId) &&
-      target.mode === 'douyin-cli'
-        ? 'douyin-cli'
-        : 'web',
+    mode: target.mode ?? 'web',
     visibility: target.visibility ?? 1
   }
+}
+
+export function postingRoute(
+  draft: DistributionDraftInput,
+  platform: DistributionPlatform,
+  capability: DouyinPublishCapability,
+  authorized: boolean
+): { mode: DistributionJob['mode']; detail: string } {
+  const target = targetFor(draft, platform)
+  const web = '登录创作台，上传素材并在平台发布。'
+  if (platform !== 'douyin') return { mode: 'web', detail: web }
+  if (draft.kind !== 'video' || target.mode !== 'douyin-cli')
+    return { mode: 'web', detail: '抖音创作台使用独立的网页登录。' + web }
+
+  const hasCover = !!(target.coverId === undefined ? draft.coverId : target.coverId)
+  const limitation = douyinPublishLimitation(capability)
+  if (limitation || hasCover || !authorized) {
+    const reason = limitation || (hasCover ? '' : '当前档案的抖音 CLI 授权待就绪。')
+    const cover = hasCover ? '所选封面可在创作台上传。' : ''
+    return { mode: 'web', detail: `${reason}${cover} 网页使用独立登录。`.trim() }
+  }
+  return { mode: 'douyin-cli', detail: '核对授权账号、文案和可见范围后提交。' }
 }
 
 export function updateTarget(
@@ -80,11 +98,11 @@ export function validateTarget(
   const ids = target.mediaIds ?? draft.mediaIds
   if (!ids.length) return draft.kind === 'video' ? '请选择成片' : '请选择图集素材'
   const expected = draft.kind === 'video' ? 'video' : 'image'
-  if (ids.some((id) => !media.some((item) => item.id === id && item.kind === expected)))
+  if (ids.some((id) => !media.some((item) => item.id === id && item.kind === expected && item.available)))
     return '请重新选择素材'
   if (draft.kind === 'video' && ids.length !== 1) return '视频投稿需要一条成片'
   const coverId = target.coverId === undefined ? draft.coverId : target.coverId
-  if (coverId && !media.some((item) => item.id === coverId && item.kind === 'image'))
+  if (coverId && !media.some((item) => item.id === coverId && item.kind === 'image' && item.available))
     return '请重新选择封面'
   return ''
 }
@@ -95,9 +113,9 @@ export function describeJob(job?: DistributionJob): { text: string; tone: string
     case 'queued':
       return { text: '待继续', tone: 'blue' }
     case 'handed_off':
-      return { text: '已打开 · 待在平台发布', tone: 'amber' }
+      return { text: '网页已打开 · 待手动发布', tone: 'amber' }
     case 'submitting':
-      return { text: '官方接口处理中', tone: 'blue' }
+      return { text: job.browserPublish ? '自动发布进行中' : '官方接口处理中', tone: 'blue' }
     case 'submitted':
       return {
         text: job.receipt?.source === 'manual' ? '本人登记 · 已发布' : '官方回执 · 已受理',

@@ -10,7 +10,12 @@ import {
   initializeCreatorCli,
   trackCreatorOperation
 } from '../services/creator-accounts/cli-scope'
-import { cliInstalled, record } from '../services/douyin-studio/official-cli'
+import {
+  assertCliVideoPublishAvailable,
+  cliInstalled,
+  cliVideoPublishCapability,
+  record
+} from '../services/douyin-studio/official-cli'
 import { installOfficialCli } from '../services/douyin-studio/install-cli'
 import { DouyinPublisher, videoExtensions } from '../services/douyin-studio/publish'
 import { DouyinRead } from '../services/douyin-studio/read'
@@ -96,6 +101,7 @@ function studioFor(brandId: string): ScopedStudio {
   const reader = new DouyinRead(run, cliInstalled, scoped)
   const publisher = new DouyinPublisher({
     run,
+    assertAvailable: assertCliVideoPublishAvailable,
     account: (withLabel) => reader.account(withLabel),
     journalDir: () => join(app.getPath('userData'), 'douyin-studio', 'submissions'),
     tempDir: douyinStagingDirectory,
@@ -161,6 +167,7 @@ export function registerDouyinStudioIpc(mainWindow: () => BrowserWindow | null):
   }
 
   handle('account', ({ reader }) => reader.account(), true)
+  handle('publishCapability', () => cliVideoPublishCapability(), true)
   handle('beginLogin', ({ reader }) => reader.login(true))
   handle('completeLogin', ({ reader }) => reader.login(false))
   handle('topics', ({ reader }, _window, input) => reader.topics(input), true)
