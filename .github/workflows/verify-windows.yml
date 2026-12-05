@@ -62,6 +62,7 @@ jobs:
             $client = [Net.Http.HttpClient]::new($handler)
             $client.Timeout = [TimeSpan]::FromSeconds(150)
             $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Get, $Url)
+            $request.Headers.UserAgent.ParseAdd('EarthToolbox-Release-Verification/1.0')
             $request.Headers.Authorization = [Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
             $request.Headers.Accept.ParseAdd('application/octet-stream')
             try {
