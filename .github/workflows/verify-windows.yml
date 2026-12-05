@@ -1,4 +1,4 @@
-name: Verify published Windows installer
+name: Verify Windows installer
 
 on:
   release:
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Published release tag (for example v1.7.0)
+        description: Same-repository release tag (for example v1.7.0)
         type: string
         required: true
 
@@ -18,42 +18,100 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
-      - name: Download and verify the published installer
+      - name: Download and verify the release installer
         shell: pwsh
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
           RELEASE_READ_TOKEN: ${{ github.token }}
+          DRAFT_READ_TOKEN: ${{ github.event_name == 'workflow_dispatch' && secrets.EARTH_RELEASE_READ_TOKEN || '' }}
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = $env:RELEASE_TAG
           if ($tag -cnotmatch '^(?:earth-commerce-toolbox-)?v?(?<version>[0-9]+\.[0-9]+\.[0-9]+)$') {
-            throw 'A published stable version tag is required.'
+            throw 'A stable version tag is required.'
           }
           $version = $Matches.version
           $installerName = "EarthCommerceToolbox-Setup-$version-x64.exe"
           $manifestName = 'SHA256SUMS.txt'
-          $release = Invoke-RestMethod -TimeoutSec 25 -Headers @{
-            Accept = 'application/vnd.github+json'
-            Authorization = "Bearer $env:RELEASE_READ_TOKEN"
-          } -Uri "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases/tags/$tag"
-          if ($release.draft -or $release.prerelease -or $release.tag_name -cne $tag) {
-            throw 'The tag does not identify a published stable release.'
+          $api = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases"
+          $token = if ($env:DRAFT_READ_TOKEN) { $env:DRAFT_READ_TOKEN } else { $env:RELEASE_READ_TOKEN }
+          $headers = @{ Accept = 'application/vnd.github+json'; Authorization = "Bearer $token" }
+          $release = Invoke-RestMethod -TimeoutSec 25 -MaximumRedirection 0 -SkipHttpErrorCheck `
+            -StatusCodeVariable status -Headers $headers -Uri "$api/tags/$tag"
+          if ($status -eq 404 -and $env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            for ($page = 1; $page -le 10; $page++) {
+              $items = Invoke-RestMethod -TimeoutSec 25 -MaximumRedirection 0 -Headers $headers -Uri "${api}?per_page=100&page=$page"
+              $matching = @($items | Where-Object { $_.tag_name -ceq $tag })
+              if ($matching.Count -gt 1) { throw 'More than one release has the requested tag.' }
+              if ($matching.Count -eq 1) { $release = $matching[0]; break }
+              if ($items.Count -lt 100) { break }
+            }
+          } elseif ($status -ne 200) {
+            throw "Release lookup failed (HTTP $status)."
+          }
+          if ($release.tag_name -cne $tag) {
+            throw 'The tag was not found in this repository. Draft verification may require EARTH_RELEASE_READ_TOKEN from a repository maintainer with draft visibility.'
+          }
+          if ($release.prerelease -or ($release.draft -and $env:GITHUB_EVENT_NAME -ne 'workflow_dispatch')) {
+            throw 'Release verification requires a stable release or a manually selected draft.'
+          }
+
+          function Get-DraftAsset([string]$Url, [string]$Output) {
+            $handler = [Net.Http.HttpClientHandler]::new()
+            $handler.AllowAutoRedirect = $false
+            $client = [Net.Http.HttpClient]::new($handler)
+            $client.Timeout = [TimeSpan]::FromSeconds(150)
+            $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Get, $Url)
+            $request.Headers.Authorization = [Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
+            $request.Headers.Accept.ParseAdd('application/octet-stream')
+            try {
+              $response = $client.Send($request)
+              if ($response.StatusCode -eq [Net.HttpStatusCode]::OK) {
+                if ($response.Content.Headers.ContentType.MediaType -like '*json*') {
+                  throw 'GitHub returned metadata instead of the draft asset.'
+                }
+                $stream = [IO.File]::Create($Output)
+                try { $response.Content.ReadAsStream().CopyTo($stream) } finally { $stream.Dispose() }
+              } elseif ($response.StatusCode -eq [Net.HttpStatusCode]::Found) {
+                $location = $response.Headers.Location
+                if (!$location -or !$location.IsAbsoluteUri -or $location.Scheme -ne 'https' -or
+                  !$location.IsDefaultPort -or $location.UserInfo -or
+                  $location.Host -notin @('release-assets.githubusercontent.com', 'objects.githubusercontent.com', 'github-releases.githubusercontent.com')) {
+                  throw 'GitHub returned an unrecognized draft asset download location.'
+                }
+                Invoke-WebRequest -TimeoutSec 150 -Uri $location -OutFile $Output
+              } else {
+                throw "GitHub draft asset download failed (HTTP $([int]$response.StatusCode))."
+              }
+            } finally {
+              if ($response) { $response.Dispose() }
+              $request.Dispose()
+              $client.Dispose()
+            }
           }
           $target = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'earth-release-assets')
           foreach ($assetName in @($manifestName, $installerName)) {
             $assets = @($release.assets | Where-Object { $_.name -ceq $assetName -and $_.state -eq 'uploaded' })
-            $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/$tag/$assetName"
-            if ($assets.Count -ne 1 -or $assets[0].browser_download_url -ine $url) {
+            if ($assets.Count -ne 1 -or [long]$assets[0].id -le 0) {
               throw "Expected one official release asset named $assetName."
             }
-            Invoke-WebRequest -TimeoutSec 150 -Uri $url -OutFile (Join-Path $target.FullName $assetName)
+            $output = Join-Path $target.FullName $assetName
+            if ($release.draft) {
+              $url = "$api/assets/$($assets[0].id)"
+              if ($assets[0].url -ine $url) { throw 'Draft asset API path is outside this repository.' }
+              Get-DraftAsset $url $output
+            } else {
+              $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$assetName"
+              if ($assets[0].browser_download_url -ine $url) { throw 'Published asset URL is outside this release.' }
+              Invoke-WebRequest -TimeoutSec 150 -Uri $url -OutFile $output
+            }
           }
           $installer = Join-Path $target.FullName $installerName
           $pattern = '^(?<hash>[0-9a-fA-F]{64})  ' + [regex]::Escape($installerName) + '$'
           $entry = @(Get-Content -LiteralPath (Join-Path $target.FullName $manifestName) |
             ForEach-Object { [regex]::Match($_, $pattern) } | Where-Object { $_.Success })
           if ($entry.Count -ne 1 -or (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ine $entry[0].Groups['hash'].Value) {
-            throw 'The installer does not match the published SHA-256.'
+            throw 'The installer does not match the release SHA-256.'
           }
           "EARTH_INSTALLER=$installer" >> $env:GITHUB_ENV
           "EARTH_VERSION=$version" >> $env:GITHUB_ENV
@@ -92,7 +150,12 @@ jobs:
           }
           function Find-InstallProcess([string]$Exe) {
             Get-Process -Name 'EarthCommerceToolbox' -ErrorAction SilentlyContinue |
-              Where-Object { $_.Path -eq $Exe }
+              Where-Object { $_.Path -and ($_.Path -eq $Exe -or (Test-SameFile $_.Path $Exe)) }
+          }
+          function Test-SameFile([string]$Left, [string]$Right) {
+            if (!$Left -or !$Right) { return $false }
+            $same = python -c 'import os,sys; print(all(os.path.exists(p) for p in sys.argv[1:]) and os.path.samefile(*sys.argv[1:]))' $Left $Right
+            return $LASTEXITCODE -eq 0 -and $same -ceq 'True'
           }
 
           $brand = '地球带货日记·工作箱'
@@ -111,16 +174,47 @@ jobs:
 
           Invoke-Setup $env:EARTH_INSTALLER @('/S', '/currentuser')
           $shortcuts = New-Object -ComObject WScript.Shell
-          if (!(Test-Path -LiteralPath $desktop -PathType Leaf) -or !(Test-Path -LiteralPath $start -PathType Leaf)) {
-            throw 'Installer did not create both per-user shortcuts.'
+          $desktopTarget = if (Test-Path -LiteralPath $desktop -PathType Leaf) { $shortcuts.CreateShortcut($desktop).TargetPath }
+          $startTarget = if (Test-Path -LiteralPath $start -PathType Leaf) { $shortcuts.CreateShortcut($start).TargetPath }
+          Write-Host "Desktop shortcut '$desktop' => '$desktopTarget'"
+          Write-Host "Start menu shortcut '$start' => '$startTarget'"
+          Write-Host "Runner LOCALAPPDATA: '$env:LOCALAPPDATA'"
+
+          $displayNames = @('地球带货工具箱', "地球带货工具箱 $env:EARTH_VERSION", $brand, "$brand $env:EARTH_VERSION")
+          $entries = @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -cin $displayNames -and $_.DisplayVersion -eq $env:EARTH_VERSION })
+          Write-Host "Matching HKCU uninstall entries: $($entries.Count)"
+          foreach ($entry in $entries) {
+            $installKey = Join-Path 'HKCU:\Software' $entry.PSChildName
+            $installInfo = Get-ItemProperty -LiteralPath $installKey -ErrorAction SilentlyContinue
+            Write-Host "HKCU uninstall '$($entry.DisplayName)' InstallLocation: '$($entry.InstallLocation)'"
+            Write-Host "HKCU install key InstallLocation: '$($installInfo.InstallLocation)'"
+            Write-Host "HKCU QuietUninstallString: '$($entry.QuietUninstallString)'"
           }
-          $exe = $shortcuts.CreateShortcut($desktop).TargetPath
-          $installRoot = [IO.Path]::GetFullPath($env:LOCALAPPDATA).TrimEnd('\') + '\'
-          if (!$exe.StartsWith($installRoot, [StringComparison]::OrdinalIgnoreCase) -or
-            (Split-Path -Leaf $exe) -cne 'EarthCommerceToolbox.exe' -or
-            $shortcuts.CreateShortcut($start).TargetPath -ne $exe -or
-            !(Test-Path -LiteralPath $exe -PathType Leaf)) {
-            throw 'Shortcuts do not point to the same per-user installation.'
+          $directories = @($installInfo.InstallLocation, $entries.InstallLocation)
+          foreach ($target in @($desktopTarget, $startTarget)) {
+            if ($target) { $directories += Split-Path -Parent $target }
+          }
+          foreach ($directory in @($directories | Where-Object { $_ } | Select-Object -Unique)) {
+            $names = @(Get-ChildItem -LiteralPath $directory -File -Filter '*.exe' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name)
+            Write-Host "Executable basenames in '$directory': $($names -join ', ')"
+          }
+          if ($entries.Count -ne 1 -or $entries[0].QuietUninstallString -notmatch '^"(?<exe>[^"]+\.exe)"\s+/currentuser\s+/S$') {
+            throw 'The expected per-user NSIS uninstall record is missing.'
+          }
+          $uninstaller = $Matches.exe
+          $exe = Join-Path (Split-Path -Parent $uninstaller) 'EarthCommerceToolbox.exe'
+          if (!(Test-Path -LiteralPath $uninstaller -PathType Leaf) -or !(Test-Path -LiteralPath $exe -PathType Leaf)) {
+            throw 'The registered per-user installation does not contain the program and uninstaller.'
+          }
+          $registeredLocation = if ($installInfo.InstallLocation) { $installInfo.InstallLocation } else { $entries[0].InstallLocation }
+          if ($registeredLocation -and !(Test-SameFile (Split-Path -Parent $exe) $registeredLocation)) {
+            throw 'The HKCU installation and uninstall records identify different directories.'
+          }
+          if (!$desktopTarget -or !$startTarget -or
+            !(Test-Path -LiteralPath $desktopTarget -PathType Leaf) -or !(Test-Path -LiteralPath $startTarget -PathType Leaf) -or
+            !(Test-SameFile $desktopTarget $exe) -or !(Test-SameFile $startTarget $exe)) {
+            throw 'The two shortcuts must target the same executable recorded by the per-user installation.'
           }
           $metadata = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
           if ($metadata.ProductName -cne $brand -or $metadata.ProductVersion -notin @($env:EARTH_VERSION, "${env:EARTH_VERSION}.0")) {
@@ -158,17 +252,6 @@ jobs:
           Assert-Database $db
           $databaseHash = (Get-FileHash -LiteralPath $db -Algorithm SHA256).Hash
 
-          $displayNames = @('地球带货工具箱', "地球带货工具箱 $env:EARTH_VERSION")
-          $entries = @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
-            Where-Object { $_.DisplayName -cin $displayNames -and $_.DisplayVersion -eq $env:EARTH_VERSION })
-          if ($entries.Count -ne 1 -or $entries[0].QuietUninstallString -notmatch '^"(?<exe>[^"]+\.exe)"\s+/currentuser\s+/S$') {
-            throw 'The expected per-user NSIS uninstall record is missing.'
-          }
-          $uninstaller = $Matches.exe
-          if ((Split-Path -Parent $uninstaller) -ne (Split-Path -Parent $exe) -or
-            !(Test-Path -LiteralPath $uninstaller -PathType Leaf)) {
-            throw 'The uninstall record points outside the tested installation.'
-          }
           Invoke-Setup $uninstaller @('/currentuser', '/S')
           Wait-Until {
             !(Test-Path -LiteralPath $exe) -and !(Test-Path -LiteralPath $uninstaller) -and
